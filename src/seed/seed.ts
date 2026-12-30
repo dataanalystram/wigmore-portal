@@ -43,6 +43,7 @@ await db.query('BEGIN')
 // Re-seeding must remove demo proposal versions, including APPROVED ones, which the immutability trigger forbids
 // (CI run 52790259240 failed here on the second seed). Only the schema owner can toggle the trigger, and only inside
 // this transaction, for demo organisations; portal_app (the application role) can never do this.
+await db.query(`DELETE FROM portal.approvals WHERE org_id IN (SELECT id FROM portal.organizations WHERE is_demo)`) // FK to proposal_versions (run 52791448904)
 await db.query('ALTER TABLE portal.proposal_versions DISABLE TRIGGER proposal_versions_immutable')
 await db.query(`DELETE FROM portal.proposal_versions WHERE org_id IN (SELECT id FROM portal.organizations WHERE is_demo)`)
 await db.query('ALTER TABLE portal.proposal_versions ENABLE TRIGGER proposal_versions_immutable')
