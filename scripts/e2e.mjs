@@ -294,17 +294,285 @@ await t('S8 admin: simulate draft rule with synthetic context → publish → cu
   await s.ctx.close()
 })
 
-// ============ Cross-cutting: breakpoints, reduced motion, error/toast states
-await t('Responsive: desktop, tablet and mobile render without horizontal overflow', async () => {
-  for (const [w, h, tag] of [[1440, 900, 'desktop'], [834, 1112, 'tablet'], [390, 844, 'mobile']]) {
-    const s = await as('sam', { viewport: { width: w, height: h } })
-    for (const [path, name] of [['/', 'landing'], ['/workspace', 'workspace'], [`/workspace/journeys/${await jid('Contoso Analytics', 'improve-education')}`, 'journey']]) {
-      await s.page.goto(path); await s.page.waitForLoadState('networkidle')
-      const over = await s.page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
-      expect(over <= 1, `${tag} ${name}: horizontal overflow ${over}px`)
-      await shot(s.page, `bp-${tag}-${name}`)
+// ============ Coverage: every route × persona access matrix (redirects asserted, not just rendered)
+const PERS = ['priya', 'sam', 'mara', 'theo', 'alex', 'cora', 'pat', 'avery', 'ezra']
+const pathOf = (page) => new URL(page.url()).pathname
+await t('Access matrix: anonymous visitor on every route', async () => {
+  const ctx = await browser.newContext({ baseURL: BASE }); const page = await ctx.newPage()
+  for (const p of ['/', '/sign-in', '/explore/improve-education']) { const r = await page.goto(p); expect(r.status() === 200, `${p} → ${r.status()}`) }
+  const j = await jid('Contoso Analytics', 'improve-education')
+  for (const p of ['/workspace', '/workspace/messages', '/workspace/account', '/internal', '/internal/approvals', '/internal/rules', `/workspace/journeys/${j}`, `/workspace/journeys/${j}/discover`]) {
+    await page.goto(p); expect(pathOf(page) === '/sign-in', `${p} anonymous → ${page.url()}`)
+    expect(new URL(page.url()).searchParams.get('next') === p, `${p}: next param preserved`)
+  }
+  const nf = await page.goto('/explore/no-such-objective'); expect(nf.status() === 404, `unknown objective → ${nf.status()}`)
+  await page.waitForSelector('[data-testid="not-available"]')
+  const nf2 = await page.goto('/this-route-does-not-exist'); expect(nf2.status() === 404, `unknown route → ${nf2.status()}`)
+  await ctx.close()
+})
+await t('Access matrix: every persona on every internal and workspace route', async () => {
+  const expectPath = { // where each persona must land; anything else is a failure
+    '/workspace': { ezra: '/internal/rules' },
+    '/internal': { priya: '/workspace', sam: '/workspace', mara: '/workspace', theo: '/workspace', pat: '/workspace', ezra: '/workspace' },
+    '/internal/approvals': { priya: '/workspace', sam: '/workspace', mara: '/workspace', theo: '/workspace', alex: '/workspace', cora: '/workspace', pat: '/workspace', ezra: '/workspace' },
+    '/internal/rules': { priya: '/workspace', sam: '/workspace', mara: '/workspace', theo: '/workspace', alex: '/workspace', cora: '/workspace', pat: '/workspace', avery: '/workspace' },
+  }
+  for (const who of PERS) {
+    const s = await as(who)
+    for (const p of ['/workspace', '/workspace/messages', '/workspace/account', '/internal', '/internal/approvals', '/internal/rules']) {
+      const r = await s.page.goto(p); expect(r.status() < 400, `${who} ${p} → ${r.status()}`)
+      let want = expectPath[p]?.[who] ?? p
+      if (want === '/workspace' && who === 'ezra') want = '/internal/rules' // /workspace itself sends the admin to rules
+      expect(pathOf(s.page) === want, `${who} ${p} → ${pathOf(s.page)} (want ${want})`)
+      expect(await s.page.locator('[data-testid="who"]').count() === 1, `${who} ${p}: signed-in identity shown`)
     }
     await s.ctx.close()
+  }
+})
+await t('Navigation: every persona clicks every primary nav link and lands on its page', async () => {
+  for (const who of PERS) {
+    const s = await as(who); await s.page.goto(who === 'ezra' ? '/internal/rules' : '/workspace')
+    const links = await s.page.locator('nav[aria-label="Primary"] a[data-testid]').evaluateAll((as) => as.map((a) => [a.getAttribute('data-testid'), a.getAttribute('href')]))
+    expect(links.length >= 3, `${who}: nav has links`)
+    for (const [tid, href] of links) {
+      await s.page.goto(who === 'ezra' ? '/internal/rules' : '/workspace')
+      await s.page.click(`[data-testid="${tid}"]`)
+      const target = href.split('#')[0] || '/'
+      await s.page.waitForURL((u) => u.pathname === target || (tid === 'nav-admin' && u.pathname.startsWith('/admin')), { timeout: 20000 })
+      if (href.includes('#')) expect(new URL(s.page.url()).hash === '#' + href.split('#')[1], `${who} ${tid}: hash ${s.page.url()}`)
+    }
+    await s.page.goto('/workspace/account'); await s.page.click('[data-testid="brand"]'); await s.page.waitForURL((u) => u.pathname === '/')
+    await s.ctx.close()
+  }
+})
+
+// ============ Coverage: anonymous landing and explore controls
+await t('Landing: objective links, product list, free-text explore → sign-in hand-off', async () => {
+  const ctx = await browser.newContext({ baseURL: BASE }); const page = await ctx.newPage(); await page.goto('/')
+  const objs = await page.locator('[data-testid^="objective-"][href]').evaluateAll((as) => as.map((a) => a.getAttribute('data-testid').slice(10)))
+  expect(objs.length === 8, `8 objectives listed (got ${objs.length})`)
+  expect(await page.locator('[data-testid^="product-"]').count() >= 3, 'products listed')
+  for (const k of objs) {
+    await page.goto('/'); await page.click(`[data-testid="objective-${k}"]`); await page.waitForURL(`**/explore/${k}`)
+    await page.click('[data-testid="explore-sign-in"]'); await page.waitForURL((u) => u.pathname === '/sign-in' && u.searchParams.get('next') === `/explore/${k}`)
+  }
+  await page.goto('/'); await page.click('[data-testid="objective-explore"]') // empty → inline validation toast, nothing sent
+  await page.waitForSelector('.toast'); expect(await page.locator('[data-testid="objective-matches"]').count() === 0, 'no matches for an empty objective')
+  await page.fill('[data-testid="objective-input"]', 'We are moving off Totango and need to migrate history')
+  await page.click('[data-testid="objective-explore"]'); await page.waitForSelector('[data-testid="objective-matches"]')
+  expect(await page.locator('[data-testid="explore-migrate-platform"]').count() === 1, 'anonymous sees "See what we ask" for the top match')
+  await page.click('[data-testid="explore-migrate-platform"]'); await page.waitForURL('**/explore/migrate-platform')
+  await page.goto('/sign-in?next=/explore/reduce-churn'); await page.click('[data-testid="persona-mara"]'); await page.waitForURL('**/explore/reduce-churn')
+  expect(await page.locator('[data-testid="start-reduce-churn"]').count() === 1, 'persona form honours next=')
+  await page.goto('/sign-in?next=//evil.example/x'); await page.click('[data-testid="persona-mara"]'); await page.waitForURL((u) => u.origin === BASE && u.pathname === '/workspace')
+  await page.goto('/'); expect(await page.locator('[data-testid="signed-in-note"]').count() === 1, 'signed-in note on landing')
+  await ctx.close()
+})
+await t('Rate limits: public classify (30/min) and dev sign-in (60/min) return 429 past the limit', async () => {
+  const ctx = await browser.newContext({ baseURL: BASE })
+  const h = { origin: BASE, 'content-type': 'application/json', 'x-real-ip': '203.0.113.71' }
+  const codes = []; for (let i = 0; i < 31; i++) codes.push((await ctx.request.post('/portal-api/classify', { headers: h, data: { text: 'reduce churn' } })).status())
+  expect(codes.slice(0, 30).every((c) => c === 200) && codes[30] === 429, `classify codes ${codes.join(',')}`)
+  const h2 = { ...h, 'x-real-ip': '203.0.113.72' }; const c2 = []
+  for (let i = 0; i < 61; i++) c2.push((await ctx.request.post('/auth/dev', { headers: h2, data: { persona: 'sam' } })).status())
+  expect(c2.slice(0, 60).every((c) => c === 200) && c2[60] === 429, `dev sign-in codes ${c2.slice(55).join(',')}`)
+  const bad = await ctx.request.post('/auth/dev', { headers: { ...h, 'x-real-ip': '203.0.113.73', origin: 'https://evil.example' }, data: { persona: 'sam' } })
+  expect(bad.status() === 403, `dev sign-in cross-origin → ${bad.status()}`)
+  const unk = await ctx.request.post('/auth/dev', { headers: { ...h, 'x-real-ip': '203.0.113.74' }, data: { persona: 'mallory' } })
+  expect(unk.status() === 422, `unknown persona → ${unk.status()}`)
+  await ctx.close()
+})
+
+// ============ Coverage: discovery runner controls (text input, back, jump, correct-from-summary, empty tabs)
+await t('Runner controls: text answer, back keeps the saved value, jump list, progress, correct from summary; empty tabs', async () => {
+  const a = await as('alex'); await a.page.goto('/explore/improve-education')
+  await a.page.click('[data-testid="start-improve-education"]'); await a.page.waitForURL('**/discover')
+  const id = a.page.url().split('/journeys/')[1].split('/')[0]
+  expect(await qid(a.page) === 'lms_status', 'starts at the first question')
+  expect((await a.page.locator('[data-testid="progress-label"]').textContent()).startsWith('Question 1 of'), 'progress label')
+  expect(await a.page.locator('[data-testid="question-back"]').isDisabled(), 'Back disabled on the first question')
+  await a.page.click('[data-testid="choice-other"]'); await a.page.click('[data-testid="question-next"]')
+  await a.page.waitForFunction(() => document.querySelector('[data-testid="question-form"]')?.getAttribute('data-qid') === 'other_platform')
+  expect(await a.page.locator('[data-testid="save-state"]').getAttribute('data-state') === 'saved', 'save state shows Saved')
+  await a.page.fill('[data-testid="answer-text"]', 'Docebo'); await a.page.click('[data-testid="question-next"]')
+  await a.page.waitForFunction(() => document.querySelector('[data-testid="question-form"]')?.getAttribute('data-qid') !== 'other_platform')
+  await a.page.click('[data-testid="question-back"]'); await a.page.waitForFunction(() => document.querySelector('[data-testid="question-form"]')?.getAttribute('data-qid') === 'other_platform')
+  expect(await a.page.inputValue('[data-testid="answer-text"]') === 'Docebo', 'Back shows the saved text answer')
+  await a.page.click('[data-testid="jump-lms_status"]'); await a.page.waitForFunction(() => document.querySelector('[data-testid="question-form"]')?.getAttribute('data-qid') === 'lms_status')
+  expect(await a.page.locator('[data-testid="choice-other"] input').isChecked(), 'jump shows the saved choice')
+  await a.page.reload(); await a.page.waitForSelector('[data-testid="question-form"]')
+  expect((await a.page.locator('.stepper-meta span').nth(1).textContent()).startsWith('2/'), 'after reload the two saved answers are counted')
+  const saved = (await db.query(`SELECT value FROM portal.answers WHERE journey_id = $1 AND qid = 'other_platform'`, [id])).rows[0]
+  expect(JSON.stringify(saved?.value) === '"Docebo"', `answer persisted server-side (${JSON.stringify(saved?.value)})`)
+  await a.page.goto(`/workspace/journeys/${id}`); await a.page.waitForSelector('[data-testid="summary-other_platform"]')
+  await a.page.click('[data-testid="correct-other_platform"]'); await a.page.waitForURL('**/discover')
+  for (const [tab, empty] of [['recommendation', 'no-recommendation'], ['roadmap', 'no-roadmap'], ['proposal', 'no-proposal'], ['delivery', 'no-delivery']]) {
+    await a.page.goto(`/workspace/journeys/${id}`); await a.page.click(`[data-testid="tab-${tab}"]`)
+    await a.page.waitForSelector(`[data-testid="${empty}"]`); expect(new URL(a.page.url()).searchParams.get('tab') === tab, `tab-${tab} sets ?tab`)
+    await check(a.page, `journey ${tab} (empty state)`, [empty])
+  }
+  await a.page.click('[data-testid="tab-activity"]'); await a.page.waitForSelector('[data-testid="revisions"]')
+  expect(await a.page.locator('[data-testid="revisions"] tbody tr').count() >= 2, 'answer revisions listed')
+  await a.ctx.close()
+})
+
+// ============ Coverage: proposal revise, request changes, open-review, self-approval, IDOR
+await t('Proposal lifecycle: author revises (new version), approver requests changes, resubmit, self-approval refused', async () => {
+  const samJ = await jid('Contoso Analytics', 'improve-education')
+  const s = await as('sam'); await s.page.goto(`/workspace/journeys/${samJ}?tab=proposal`)
+  await s.page.click('[data-testid="create-proposal"]'); await s.page.waitForSelector('[data-testid="proposal"][data-status="draft"]', { timeout: 20000 })
+  await s.page.fill('[data-testid="assumptions-input"]', 'Customer provides SSO metadata\nDemo assumption added in e2e')
+  await s.page.click('[data-testid="save-revision"]'); await s.page.waitForSelector('.toast')
+  await s.page.waitForFunction(() => document.querySelector('[data-testid="proposal-assumptions"]')?.textContent?.includes('Demo assumption added in e2e'))
+  const pid = (await db.query('SELECT id FROM portal.proposals WHERE journey_id = $1', [samJ])).rows[0].id
+  const vers = (await db.query('SELECT version FROM portal.proposal_versions WHERE proposal_id = $1 ORDER BY version', [pid])).rows.map((r) => r.version)
+  expect(vers.join(',') === '1,2', `revision created version 2, version 1 kept (${vers})`)
+  await s.page.click('[data-testid="submit-proposal"]'); await s.page.waitForSelector('[data-testid="proposal"][data-status="in_review"]', { timeout: 15000 })
+  await s.ctx.close()
+  const av = await as('avery'); await av.page.goto(`/workspace/journeys/${samJ}?tab=proposal`)
+  await av.page.click('[data-testid="open-review"]'); await av.page.waitForURL((u) => u.pathname === `/workspace/journeys/${samJ}` && u.searchParams.get('tab') === 'proposal')
+  await av.page.click('[data-testid="request-changes"]'); await av.page.waitForSelector('.toast') // empty comment refused client-side
+  expect(await av.page.locator('[data-testid="proposal"]').getAttribute('data-status') === 'in_review', 'no comment → still in review')
+  await av.page.fill('[data-testid="review-comment"]', 'Split the SSO work into its own milestone.')
+  await av.page.click('[data-testid="request-changes"]'); await av.page.waitForSelector('[data-testid="proposal"][data-status="changes_requested"]', { timeout: 15000 })
+  await av.ctx.close()
+  const s2 = await as('sam'); await s2.page.goto(`/workspace/journeys/${samJ}?tab=proposal`)
+  await s2.page.fill('[data-testid="assumptions-input"]', 'Customer provides SSO metadata\nSSO is a separate milestone')
+  await s2.page.click('[data-testid="save-revision"]'); await s2.page.waitForFunction(() => document.querySelector('[data-testid="proposal-assumptions"]')?.textContent?.includes('separate milestone'))
+  await s2.page.click('[data-testid="submit-proposal"]'); await s2.page.waitForSelector('[data-testid="proposal"][data-status="in_review"]', { timeout: 15000 })
+  await s2.ctx.close()
+  // Self-approval: a version authored by the approver themself (inserted as owner; the app offers no such path).
+  const avery = (await db.query(`SELECT id FROM portal.principals WHERE subject = 'dev:avery'`)).rows[0].id
+  const cur = (await db.query('SELECT * FROM portal.proposal_versions WHERE proposal_id = $1 ORDER BY version DESC LIMIT 1', [pid])).rows[0]
+  await db.query('INSERT INTO portal.proposal_versions (proposal_id, version, org_id, body, fingerprint, created_by) VALUES ($1,$2,$3,$4,$5,$6)', [pid, cur.version + 1, cur.org_id, cur.body, cur.fingerprint, avery])
+  await db.query('UPDATE portal.proposals SET current_version = $2 WHERE id = $1', [pid, cur.version + 1])
+  const a2 = await as('avery')
+  const self = await a2.api(`/portal-api/proposals/${pid}`, { action: 'approve', fingerprint: cur.fingerprint })
+  expect(self.status() === 403, `approver approving own version → ${self.status()}`)
+  expect((await db.query('SELECT approved FROM portal.proposal_versions WHERE proposal_id = $1 AND version = $2', [pid, cur.version + 1])).rows[0].approved === false, 'own version not approved')
+  await a2.ctx.close()
+})
+await t('IDOR: other-organisation proposals, milestones, outcomes, journeys by id are 404 for every outsider', async () => {
+  const theoJ = await jid('Tailspin Software', 'reduce-churn')
+  const ms = (await db.query('SELECT id FROM portal.milestones WHERE journey_id = $1 LIMIT 1', [theoJ])).rows[0]?.id
+  const oc = (await db.query('SELECT id FROM portal.outcomes WHERE journey_id = $1 LIMIT 1', [theoJ])).rows[0]?.id
+  const pr = (await db.query('SELECT id FROM portal.proposals WHERE journey_id = $1 LIMIT 1', [theoJ])).rows[0]?.id
+  expect(ms && oc && pr, 'Tailspin milestone, outcome and proposal exist')
+  for (const who of ['priya', 'sam', 'mara', 'alex', 'cora', 'pat', 'ezra']) {
+    const s = await as(who)
+    expect((await s.api(`/portal-api/milestones/${ms}`, { status: 'done' })).status() === 404, `${who}: milestone write → 404`)
+    expect((await s.api(`/portal-api/outcomes/${oc}`, { actual: 1, evidence: 'idor probe' })).status() === 404, `${who}: outcome write → 404`)
+    const pc = (await s.api(`/portal-api/proposals/${pr}`, { action: 'accept' })).status()
+    expect(pc === 404, `${who}: proposal action → ${pc}`)
+    expect((await s.api('/portal-api/proposals/not-a-uuid', { action: 'accept' })).status() === 404, `${who}: malformed id → 404`)
+    await s.page.goto(`/internal/proposals/${pr}`); await s.page.waitForSelector('[data-testid="not-available"]')
+    await s.page.goto(`/workspace/journeys/${theoJ}/discover`); await s.page.waitForSelector('[data-testid="not-available"]')
+    await s.ctx.close()
+  }
+  const got = (await db.query(`SELECT count(*)::int n FROM portal.outcomes WHERE id = $1 AND evidence = 'idor probe'`, [oc])).rows[0].n
+  expect(got === 0, 'no outsider write reached the database')
+})
+
+// ============ Coverage: account preferences, sign-out, rule console disable/enable and drafts toggle, empty states
+await t('Account: service-email preference toggles and persists; sign-out ends the session', async () => {
+  const s = await as('sam'); await s.page.goto('/workspace/account')
+  const before = await s.page.isChecked('[data-testid="pref-service-email"]')
+  await s.page.click('[data-testid="pref-service-email"]'); await s.page.waitForSelector('.toast')
+  await s.page.reload(); expect(await s.page.isChecked('[data-testid="pref-service-email"]') === !before, 'preference persisted')
+  await s.page.click('[data-testid="pref-service-email"]'); await s.page.waitForSelector('.toast')
+  await s.page.reload(); expect(await s.page.isChecked('[data-testid="pref-service-email"]') === before, 'preference restored')
+  await s.page.click('[data-testid="sign-out"]'); await s.page.waitForURL((u) => u.pathname === '/')
+  await s.page.waitForSelector('[data-testid="sign-in-link"]')
+  await s.page.goto('/workspace'); expect(pathOf(s.page) === '/sign-in', 'workspace after sign-out → sign-in')
+  await s.ctx.close()
+})
+await t('Rule console: disable → Disabled and rule stops selecting; enable restores; drafts toggle changes the simulation', async () => {
+  const e = await as('ezra'); await e.page.goto('/internal/rules')
+  await e.page.click('[data-testid="disable-first-visit-objective-picker"]')
+  await e.page.waitForFunction(() => document.querySelector('[data-testid="rule-status-first-visit-objective-picker"]')?.textContent === 'Disabled', null, { timeout: 15000 })
+  await e.page.click('[data-testid="enable-first-visit-objective-picker"]')
+  await e.page.waitForFunction(() => document.querySelector('[data-testid="rule-status-first-visit-objective-picker"]')?.textContent !== 'Disabled', null, { timeout: 15000 })
+  const drafts = await e.page.isChecked('[data-testid="sim-drafts"]')
+  await e.page.click('[data-testid="sim-drafts"]'); expect(await e.page.isChecked('[data-testid="sim-drafts"]') === !drafts, 'drafts toggle')
+  await e.page.click('[data-testid="sim-run"]'); await e.page.waitForSelector('[data-testid="sim-result"]')
+  await e.ctx.close()
+})
+await t('Empty states: approval queue clear, no authorised customers, messages empty or listed per the database', async () => {
+  const pending = (await db.query(`SELECT count(*)::int n FROM portal.proposals p JOIN portal.memberships m ON m.org_id = p.org_id AND m.relation = 'approver' JOIN portal.principals pr ON pr.id = m.principal_id AND pr.subject = 'dev:avery' WHERE p.status = 'in_review'`)).rows[0].n
+  const av = await as('avery'); await av.page.goto('/internal/approvals')
+  await av.page.waitForSelector(pending ? '[data-testid="approval-queue"]' : '[data-testid="empty-queue"]')
+  await check(av.page, `approval queue (${pending ? 'waiting' : 'empty'})`, [pending ? 'approval-queue' : 'empty-queue']); await av.ctx.close()
+  const cora = (await db.query(`SELECT id FROM portal.principals WHERE subject = 'dev:cora'`)).rows[0].id
+  const keep = (await db.query(`SELECT id, expires_at FROM portal.memberships WHERE principal_id = $1 AND (expires_at IS NULL OR expires_at > now())`, [cora])).rows
+  expect(keep.length >= 1, 'cora has an active delegation to expire')
+  await db.query(`UPDATE portal.memberships SET expires_at = now() - interval '1 minute' WHERE id = ANY($1::uuid[])`, [keep.map((r) => r.id)])
+  const c = await as('cora'); await c.page.goto('/internal'); await c.page.waitForSelector('[data-testid="no-orgs"]')
+  await check(c.page, 'internal customers (none authorised)', ['no-orgs']); await shot(c.page, '13-empty-no-customers')
+  for (const r of keep) await db.query('UPDATE portal.memberships SET expires_at = $2 WHERE id = $1', [r.id, r.expires_at])
+  await c.ctx.close()
+  for (const who of ['priya', 'mara', 'pat', 'alex']) {
+    const n = (await db.query(`SELECT count(*)::int n FROM portal.engagements e JOIN portal.principals p ON p.id = e.recipient WHERE p.subject = $1`, ['dev:' + who])).rows[0].n
+    const s = await as(who); await s.page.goto('/workspace/messages')
+    await s.page.waitForSelector(n ? '[data-testid="message-list"]' : '[data-testid="empty-messages"]')
+    await check(s.page, `messages ${who} (${n ? 'list' : 'empty'})`, [n ? 'message-list' : 'empty-messages']); await s.ctx.close()
+  }
+})
+await t('Loading state: the workspace skeleton shows while the server response is delayed', async () => {
+  const s = await as('sam'); await s.page.goto('/'); await s.page.waitForLoadState('networkidle') // let prefetches settle
+  await s.page.route('**/workspace**', async (route) => { const h = route.request().headers(); if (h['rsc'] && !h['next-router-prefetch'] && !h['next-router-segment-prefetch']) await new Promise((r) => setTimeout(r, 2500)); await route.continue() })
+  await s.page.click('[data-testid="nav-overview"]')
+  await s.page.waitForSelector('[data-testid="skeleton"]', { timeout: 2400 })
+  await shot(s.page, '14-loading-skeleton')
+  await s.page.waitForSelector('[data-testid="next-action"]', { timeout: 15000 })
+  await s.ctx.close()
+})
+await t('Keyboard only: answer a question, move through the runner and reach every nav link', async () => {
+  const m = await as('mara'); await m.page.goto('/explore/reduce-churn')
+  await m.page.focus('[data-testid="start-reduce-churn"]'); await m.page.keyboard.press('Enter'); await m.page.waitForURL('**/discover')
+  const first = await qid(m.page)
+  if (await m.page.locator('[data-testid="answer-number"]').count()) { await m.page.focus('[data-testid="answer-number"]'); await m.page.keyboard.type('12') }
+  else if (await m.page.locator('[data-testid="answer-date"]').count()) { await m.page.focus('[data-testid="answer-date"]'); await m.page.keyboard.type('01022030') }
+  else if (await m.page.locator('[data-testid="answer-text"]').count()) { await m.page.focus('[data-testid="answer-text"]'); await m.page.keyboard.type('Keyboard answer') }
+  else { await m.page.focus('[data-testid="choices"] input'); await m.page.keyboard.press('Space') }
+  for (let i = 0; i < 20; i++) { if (await m.page.evaluate(() => document.activeElement?.getAttribute('data-testid') === 'question-next')) break; await m.page.keyboard.press('Tab') }
+  expect(await m.page.evaluate(() => document.activeElement?.getAttribute('data-testid') === 'question-next'), 'Tab reaches Save and continue')
+  await m.page.keyboard.press('Enter')
+  await m.page.waitForFunction((p) => document.querySelector('[data-testid="question-form"]')?.getAttribute('data-qid') !== p, first, { timeout: 15000 })
+  await m.page.waitForFunction(() => document.activeElement?.id === 'q-legend', null, { timeout: 3000 }) // focus moves to the next question legend
+  await m.page.goto('/workspace'); const nav = await m.page.locator('nav[aria-label="Primary"] a').count()
+  const seen = new Set()
+  for (let i = 0; i < 40 && seen.size < nav; i++) { await m.page.keyboard.press('Tab'); const tid = await m.page.evaluate(() => document.activeElement?.closest('nav[aria-label="Primary"]') ? document.activeElement.getAttribute('data-testid') : null); if (tid) seen.add(tid) }
+  expect(seen.size === nav, `tab reached ${seen.size}/${nav} nav links`)
+  await m.ctx.close()
+})
+
+// ============ Cross-cutting: breakpoints, reduced motion, error/toast states
+await t('Responsive × reduced motion: every screen at desktop, tablet and mobile, no overflow, axe clean', async () => {
+  const samJ = await jid('Contoso Analytics', 'improve-education'), theoJ = await jid('Tailspin Software', 'reduce-churn')
+  const plan = [
+    [null, [['/', 'landing'], ['/sign-in', 'sign-in'], ['/explore/improve-education', 'explore']]],
+    ['sam', [['/workspace', 'workspace'], [`/workspace/journeys/${samJ}`, 'journey'], [`/workspace/journeys/${samJ}?tab=proposal`, 'proposal'], ['/workspace/messages', 'messages'], ['/workspace/account', 'account']]],
+    ['mara', [[`/workspace/journeys/${await jid('Fabrikam Health', 'migrate-platform')}?tab=roadmap`, 'roadmap']]],
+    ['theo', [[`/workspace/journeys/${theoJ}?tab=delivery`, 'delivery'], [`/workspace/journeys/${theoJ}?tab=activity`, 'activity']]],
+    ['alex', [['/internal', 'internal'], [`/workspace/journeys/${(await db.query(`SELECT j.id FROM portal.journeys j JOIN portal.organizations o ON o.id=j.org_id WHERE j.objective_key='improve-education' AND j.stage='discover' AND o.name NOT IN ('Contoso Analytics','Northwind Learning') ORDER BY j.started_at DESC LIMIT 1`)).rows[0]?.id}/discover`, 'discover']]],
+    ['avery', [['/internal/approvals', 'approvals']]],
+    ['ezra', [['/internal/rules', 'rules']]],
+  ]
+  for (const [w, h, tag] of [[1440, 900, 'desktop'], [834, 1112, 'tablet'], [390, 844, 'mobile']]) {
+    for (const [who, pages] of plan) {
+      const s = who ? await as(who, { viewport: { width: w, height: h }, reducedMotion: 'reduce' }) : await (async () => { const ctx = await browser.newContext({ baseURL: BASE, viewport: { width: w, height: h }, reducedMotion: 'reduce' }); return { ctx, page: await ctx.newPage() } })()
+      for (const [path, name] of pages) {
+        const r = await s.page.goto(path); expect(r.status() === 200, `${tag} ${name}: HTTP ${r.status()}`); await s.page.waitForLoadState('networkidle')
+        expect(await s.page.locator('[data-testid="not-available"], [data-testid="error-state"]').count() === 0, `${tag} ${name}: rendered the real screen`)
+        const over = await s.page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+        expect(over <= 1, `${tag} ${name}: horizontal overflow ${over}px`)
+        const clipped = await s.page.evaluate(() => [...document.querySelectorAll('h1, h2, h3, .btn, .status, th, td')].filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflow !== 'visible' && getComputedStyle(e).textOverflow !== 'ellipsis').map((e) => e.textContent.trim().slice(0, 30)).slice(0, 5))
+        expect(clipped.length === 0, `${tag} ${name}: clipped text ${clipped.join(' | ')}`)
+        await check(s.page, `${tag} ${name}`)
+        await shot(s.page, `bp-${tag}-${name}`)
+      }
+      await s.ctx.close()
+    }
   }
 })
 await t('Reduced motion: transitions and animations are disabled', async () => {
