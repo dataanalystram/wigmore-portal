@@ -155,7 +155,7 @@ const READINESS_STEPS = [
 ]
 const inApp = (key: string, kind: string, subject: string, body: string, extra: Record<string, unknown> = {}) => ({ key, channel: 'in_app', purpose: 'service', kind, subject, body, dismissible: true, ...extra })
 export const IN_APP_TEMPLATES = [
-  inApp('checklist-start', 'checklist', 'Your readiness checklist', 'Four steps from an objective to delivery. Each one unlocks the next; you can stop and come back at any point.', { steps: READINESS_STEPS, ctaLabel: 'Choose an objective', ctaHref: '/#objectives' }),
+  inApp('checklist-start', 'checklist', 'Your readiness checklist', 'Four steps from an objective to delivery. Each one unlocks the next; you can stop and come back at any point.', { steps: READINESS_STEPS }), // no CTA: the next action and the empty state already offer the first step
   inApp('checklist-progress', 'checklist', 'Your readiness checklist', 'Where your objective stands. Pick up the next open step.', { steps: READINESS_STEPS, ctaLabel: 'Open your journey', ctaHref: '{{journeyHref}}' }),
   inApp('banner-approved', 'banner', 'Your proposal is approved', 'Review the approved version and accept it to start delivery. The approved version cannot change.', { ctaLabel: 'Review and accept', ctaHref: '{{approvedHref}}?tab=proposal' }),
   inApp('banner-welcome-back', 'banner', 'Welcome back', 'You have been here before, so we kept your place. Your saved answers are exactly as you left them.', { ctaLabel: 'Continue', ctaHref: '{{journeyHref}}' }),

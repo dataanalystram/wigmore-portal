@@ -114,7 +114,7 @@ await t('Personas: journey-stage emphasis orders focus stages first for the cust
 
 // ============ Requirement 4: engagement components: keyboard, dismissal, completion, axe
 await t('Engagement: readiness checklist, toggletip (keyboard, Escape) and card dismissal by keyboard; interactions recorded and dismissal suppresses', async () => {
-  const s = await as('priya'); await s.page.goto('/workspace'); await s.page.waitForSelector('[data-testid="engagement-checklist"]')
+  const s = await as('priya'); await s.page.goto('/workspace'); await s.page.waitForSelector('[data-testid="engagement-checklist"]'); await s.page.waitForLoadState('networkidle')
   const pid = await principal('priya')
   expect(await attr(s.page, '[data-testid="engagement-checklist"]', 'data-rule') === 'checklist-readiness-start', 'checklist rule for a first visit')
   expect(await s.page.locator('[role="progressbar"]').count() === 1, 'checklist progress is exposed')
@@ -158,7 +158,7 @@ await t('Engagement: notification and next-best-action card: CTA click recorded 
   const pid = await principal('avery')
   for (let i = 0; i < 20 && !(await count(`SELECT count(*)::int n FROM portal.journey_events WHERE actor = $1 AND event = 'engagement_clicked' AND data->>'correlationId' = $2`, [pid, corr])); i++) await s.page.waitForTimeout(250)
   expect(await count(`SELECT count(*)::int n FROM portal.journey_events WHERE actor = $1 AND event = 'engagement_clicked' AND data->>'correlationId' = $2`, [pid, corr]) === 1, 'CTA click recorded')
-  await s.page.goto('/workspace'); await s.page.waitForSelector('[data-testid="engagement-notification-dismiss"]')
+  await s.page.goto('/workspace'); await s.page.waitForSelector('[data-testid="engagement-notification-dismiss"]'); await s.page.waitForLoadState('networkidle')
   await s.page.focus('[data-testid="engagement-notification-dismiss"]'); await s.page.keyboard.press('Enter')
   await s.page.waitForFunction(() => !document.querySelector('[data-testid="engagement-notification"]'))
   await s.ctx.close()
@@ -219,7 +219,7 @@ await t('Website personalisation: returning visit + existing customer + consent 
   const s = await as('sam'); await s.ctx.addCookies([consentCookie(true)])
   await s.page.goto('/workspace'); await s.page.waitForLoadState('networkidle'); await s.page.waitForTimeout(400)
   await s.page.goto('/workspace'); await s.page.waitForLoadState('networkidle'); await s.page.waitForTimeout(400)
-  await s.page.goto('/workspace'); await s.page.waitForSelector('[data-testid="engagement-banner"]', { timeout: 15000 })
+  await s.page.goto('/workspace'); await s.page.waitForSelector('[data-testid="engagement-banner"]', { timeout: 15000 }); await s.page.waitForLoadState('networkidle')
   expect(await attr(s.page, '[data-testid="engagement-banner"]', 'data-rule') === 'banner-returning-customer', 'returning-customer banner')
   await shot(s.page, 'engagement-banner-returning')
   await axe(s.page, 'workspace with banner')
@@ -248,7 +248,7 @@ await t('Multichannel: a customer help request reaches the customer (portal + in
   expect(await s.page.locator('[data-testid="message-help-requested-ack"]').count() === 1, 'portal message to the customer')
   const email = s.page.locator('[data-testid="message-help-requested-email"]')
   expect(await email.count() === 1 && (await email.textContent()).includes('no consent'), 'email suppressed with the reason shown')
-  await s.page.goto(`/workspace/journeys/${sj}`); await s.page.focus('[data-testid="in-app-notice-dismiss"]'); await s.page.keyboard.press('Enter')
+  await s.page.goto(`/workspace/journeys/${sj}`); await s.page.waitForLoadState('networkidle'); await s.page.focus('[data-testid="in-app-notice-dismiss"]'); await s.page.keyboard.press('Enter')
   await s.page.waitForFunction(() => !document.querySelector('[data-testid="in-app-notice"]'))
   await s.page.reload(); expect(await s.page.locator('[data-testid="in-app-notice"]').count() === 0, 'dismissed notice stays dismissed')
   await s.ctx.close()

@@ -11,7 +11,7 @@ import { outcomeProgress } from '@/engine/outcomes'
 import { CONSENT_COOKIE, performanceGranted } from '@/lib/consent'
 import { content, objectives } from '@/portal/config'
 import { overview } from '@/portal/services'
-import { has } from '@/portal/types'
+import { canAuthorProposal, has } from '@/portal/types'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Overview' }
@@ -40,7 +40,7 @@ export default async function Workspace() {
     catalogue: () => card ? <section aria-labelledby="cat-h" data-testid="module-catalogue" key="catalogue"><Head id="cat-h" m="catalogue">Services by deal situation</Head><p className="small muted panel panel-pad">{card.body}</p></section> : null,
     readiness: () => { const e = eng('checklist'); return e ? <div data-testid="module-readiness" key="readiness"><Engagement e={e} /></div> : null },
     journeys: () => <section aria-labelledby="obj-h" data-testid="module-journeys" key="journeys">
-      <Head id="obj-h" m="journeys" extra={has(actor, 'partner') ? undefined : <Link href="/#objectives" className="btn btn-secondary btn-sm" data-testid="new-objective">New objective</Link>}>{exp?.journeysTitle ?? 'Active objectives'}</Head>
+      <Head id="obj-h" m="journeys" extra={canAuthorProposal(actor) ? <Link href="/#objectives" className="btn btn-secondary btn-sm" data-testid="new-objective">New objective</Link> : undefined}>{exp?.journeysTitle ?? 'Active objectives'}</Head>
       {o.journeys.length === 0 ? <Empty title="No objectives yet" testId="empty-journeys" action={<Link className="btn btn-primary" href="/#objectives">Choose a starting point</Link>}>Describe what you want to achieve and we will ask only what a recommendation needs. Nothing is shared with Wigmore until you ask for a proposal review.</Empty> : (
         <ul className="list panel" data-testid="journey-list">
           {o.journeys.map((j) => (

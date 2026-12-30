@@ -48,7 +48,7 @@ export default async function JourneyPage({ params, searchParams }: { params: Pr
         {(d.notices.length > 0 || d.engagements.length > 0 || canAskHelp) && <div className="stack-sm journey-engage">
           {d.notices.map((n) => <Notice key={n.id} id={n.id} subject={n.subject} body={n.body} ruleId={n.rule_id} />)}
           {d.engagements.map((e) => <Engagement key={e.correlationId} e={e} />)}
-          {canAskHelp && <div className="row help-row"><ActionButton url={`/portal-api/journeys/${id}/help`} body={{}} className="btn btn-secondary btn-sm" testId="request-help" done="Help requested. Your consultant has been told where one is assigned.">Ask a consultant for help</ActionButton><span className="xs dim">Goes to the consultant delegated to your organisation; an email copy only if service email is on.</span></div>}
+          {canAskHelp && <div className="row help-row"><ActionButton url={`/portal-api/journeys/${id}/help`} body={{}} className="btn btn-secondary btn-sm" testId="request-help" done="Help requested. We have told the consultant assigned to your organisation.">Ask a consultant for help</ActionButton><span className="xs dim">Goes to the consultant delegated to your organisation; an email copy only if service email is on.</span></div>}
         </div>}
         <ScrollTabs label="Journey sections">
           {TABS.map(([k, label]) => <Link key={k} href={`/workspace/journeys/${id}?tab=${k}`} aria-current={tab === k ? 'page' : undefined} data-testid={`tab-${k}`} scroll={false}>{label}{k === 'summary' && d.summary.missing.length > 0 && <span className="count">{d.summary.missing.length} open</span>}</Link>)}

@@ -41,7 +41,10 @@ test('placement: explicit placement wins; legacy rules derive next_action / cont
   assert.equal(placementOf(rule({ placement: null, action: { type: 'show_next_action' } })), 'next_action')
   assert.equal(placementOf(rule({ placement: null, action: { type: 'show_corrective_action' } })), 'next_action')
   assert.equal(placementOf(rule({ placement: null, action: { type: 'show_content' } })), 'content')
-  for (const r of RULES as unknown as Rule[]) assert.ok(['next_action', 'content', 'card'].includes(placementOf({ ...r, placement: null })))
+  assert.equal(placementOf(rule({ placement: null, action: { type: 'show_engagement', templateKey: 't' } })), 'card')
+  assert.equal(placementOf(rule({ placement: null, action: { type: 'notify_reviewer' } })), null, 'notifications are not shown in a placement')
+  assert.equal(placementOf(rule({ placement: null, action: { type: 'send_email' } })), null)
+  for (const r of RULES as unknown as Rule[]) assert.ok([null, 'next_action', 'content'].includes(placementOf({ ...r, placement: null })), r.ruleId)
 })
 
 // ---------- requirement 1: frequency controls

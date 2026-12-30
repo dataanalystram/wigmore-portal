@@ -63,7 +63,7 @@ export function RuleConsole({ rows }: { rows: Row[] }) {
           <button className="btn btn-primary btn-sm" onClick={run} data-loading={busy === 'sim'} data-testid="sim-run">Run simulation</button>
         </section>
         {result && <section className="panel panel-pad stack-sm" data-testid="sim-result" data-rule={result.rule?.ruleId ?? 'default'} aria-live="polite">
-          <p className="eyebrow">Selected{result.placement ? ` · ${result.placement}` : ''}</p><h3>{result.action?.label ?? result.action?.templateKey ?? '—'}</h3>
+          <p className="eyebrow">Selected{result.placement ? ` · ${result.placement}` : ''}</p><h3>{result.action?.label ?? rows.find((r) => r.draft.ruleId === result.rule?.ruleId)?.draft.name ?? 'Neutral default'}</h3>
           <p className="xs mono dim">{result.rule ? `${result.rule.ruleId} ${result.rule.version ? `v${result.rule.version}` : '(unpublished draft)'}` : 'neutral default'} · {result.outcome}</p>
           <p className="xs muted">{result.reason}</p>
           <ul className="sim-rules" data-testid="sim-evaluated">{result.evaluated.map((e: any) => (

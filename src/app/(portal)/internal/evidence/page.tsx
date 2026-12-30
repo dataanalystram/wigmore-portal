@@ -11,9 +11,11 @@ export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Decision evidence' }
 type SP = { rule?: string; trigger?: string; outcome?: string; event?: string; days?: string }
 const OUTCOMES = ['selected', 'fallback', 'default', 'simulated']
+const OUTCOME_TONE: Record<string, string> = { selected: 'st-ok', fallback: 'st-warn', simulated: 'st-info' }
+const SHOW = 50
 const EVENTS = [['impression', 'Impressions'], ['clicked', 'Interactions'], ['dismissed', 'Dismissals'], ['completed', 'Completions']] as const
 /** Wide enough for its longest option (ch over-estimates lowercase), so no option is cut off in the closed control. */
-const fit = (opts: string[]) => ({ width: `calc(${Math.max(10, ...opts.map((o) => o.length))}ch + 64px)` })
+const fit = (opts: string[]) => ({ width: `calc(${Math.max(12, ...opts.map((o) => o.length))}ch + 84px)` })
 const clean = (x: string | undefined, max = 80) => (x && /^[a-z0-9_.:-]{1,80}$/i.test(x) ? x.slice(0, max) : undefined)
 
 /**
@@ -52,11 +54,11 @@ export default async function Evidence({ searchParams }: { searchParams: Promise
         <section aria-labelledby="dec-h" className="stack"><h2 id="dec-h" className="section-h">Decisions</h2>
           {e.rows.length === 0 ? <p className="small muted" data-testid="evidence-empty">No decisions match these filters in your scope.</p> :
           <div className="panel table-wrap" tabIndex={0} role="region" aria-label="Decisions table"><table className="table evidence-table" data-testid="evidence-table"><thead><tr><th>When · trigger</th><th>Rule · version</th><th>Outcome and reasons</th><th>Journey</th><th className="num">Shown</th><th className="num">Clicked</th><th className="num">Dismissed</th><th className="num">Completed</th></tr></thead><tbody>
-            {e.rows.map((r) => { const why = reasonOf(r, r.rule_id); return (
+            {e.rows.slice(0, SHOW).map((r) => { const why = reasonOf(r, r.rule_id); return (
               <tr key={r.correlation_id} data-testid={`evidence-${r.correlation_id}`} data-rule={r.rule_id ?? 'default'} data-impressions={r.impressions} data-clicks={r.clicks} data-dismissals={r.dismissals} data-completions={r.completions}>
                 <td><span className="xs dim mono">{ago(r.at)}</span><span className="mono xs" style={{ display: 'block' }}>{r.trigger}</span></td>
                 <td>{r.rule_id ? <><span className="mono xs">{r.rule_id}</span><span className="xs dim" style={{ display: 'block' }}>v{r.rule_version}</span></> : <span className="xs dim">neutral default</span>}</td>
-                <td><Status s={r.outcome === 'selected' ? 'delivered' : r.outcome === 'simulated' ? 'previewed' : 'draft'} /> <span className="xs muted">{r.outcome}</span>
+                <td><span className={`status ${OUTCOME_TONE[r.outcome] ?? ''}`}>{r.outcome}</span>
                   <details className="why-details"><summary className="xs">Why ({why.considered} rules considered)</summary><p className="xs muted">{why.summary}</p>
                     {why.checks.length > 0 && <ul className="checks">{why.checks.map((c, i) => <li key={i} className="xs" data-pass={c.pass}><span aria-hidden="true">{c.pass ? '✓' : '✕'}</span> {c.test}<span className="sr-only">{c.pass ? ' passed' : ' failed'}</span></li>)}</ul>}
                     {why.ineligible.length > 0 && <ul className="checks">{why.ineligible.map((x) => <li key={x.ruleId} className="xs" data-pass="false"><span aria-hidden="true">✕</span> <span className="mono">{x.ruleId}</span>: {x.reason}</li>)}</ul>}</details></td>
@@ -64,6 +66,7 @@ export default async function Evidence({ searchParams }: { searchParams: Promise
                 <td className="num">{r.impressions}</td><td className="num">{r.clicks}</td><td className="num">{r.dismissals}</td><td className="num">{r.completions}</td>
               </tr>) })}
           </tbody></table></div>}
+          {e.rows.length > SHOW && <p className="xs dim" data-testid="evidence-truncated">Showing the latest {SHOW} of {e.rows.length} decisions. Narrow the filters to see older ones.</p>}
         </section>
         <section aria-labelledby="del-h" className="stack" style={{ marginTop: 'var(--s-6)' }}><h2 id="del-h" className="section-h">Channel deliveries</h2>
           {e.deliveries.length === 0 ? <p className="small muted">No deliveries in your scope.</p> :

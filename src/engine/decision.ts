@@ -76,8 +76,9 @@ export type Decision = {
 
 export const NEUTRAL_DEFAULT: Action = { type: 'show_next_action', label: 'Explore objectives', href: '/#objectives' }
 /** The placement a rule renders in: explicit, else derived from the action type (backward compatible with M1–M9 rules). */
-export const placementOf = (r: Pick<Rule, 'placement' | 'action'>): Placement =>
-  r.placement ?? r.action.placement ?? (['show_next_action', 'show_corrective_action'].includes(r.action.type) ? 'next_action' : ['show_content', 'show_evidence'].includes(r.action.type) ? 'content' : 'card')
+/** Notifications and emails (notify_reviewer, send_email) and question loading are not shown in a placement: null. */
+export const placementOf = (r: Pick<Rule, 'placement' | 'action'>): Placement | null =>
+  r.placement ?? r.action.placement ?? (['show_next_action', 'show_corrective_action'].includes(r.action.type) ? 'next_action' : ['show_content', 'show_evidence'].includes(r.action.type) ? 'content' : r.action.type === 'show_engagement' ? 'card' : null)
 
 /** Frequency gate. Returns null when allowed, else the reason. Pure: `now` and exposure are inputs. */
 export function frequencyBlock(f: Frequency | null | undefined, ruleId: string, input: Pick<DecisionInput, 'history' | 'exposure' | 'now'>): string | null {
