@@ -76,6 +76,8 @@ test('engagement: interactions cannot be forged for another person or tenant (40
 })
 
 test('multichannel: a customer help request delivers portal + in-app to the customer and internal to the delegated consultant; email suppressed without consent; AE suppressed (no routing); repeat deduped', async () => {
+  await svc.setPreferences(actors.sam, { serviceEmail: false }) // seeded opted in for the reminder sweep; this test needs it off
+  actors.sam = await actor('sam')
   const r = await eng.requestHelp(actors.sam, ids.sam, { note: 'Fictional test note' })
   assert.equal(r.ruleId, 'help-request-route')
   const st = (ch: string, who: string | null) => r.deliveries.find((d) => d.channel === ch && d.recipient === who)?.status

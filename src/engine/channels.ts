@@ -31,7 +31,7 @@ export type Delivery = { channel: DeliveryChannel; templateKey: string; purpose:
 export function planDelivery(p: PolicyInput): Delivery[] {
   if (!p.authorised) return [] // never decide, never record, for a journey the actor cannot see
   const out: Delivery[] = []
-  const key = (t: ChannelTemplate, r: Recipient | null) => `${p.event}:${p.journeyId}:${p.ruleId}:${t.channel}:${r?.id ?? 'none'}:${p.periodKey}`
+  const key = (t: ChannelTemplate, r: Recipient | null) => `${p.event}:${p.journeyId}:${p.ruleId}:${t.templateKey}:${t.channel}:${r?.id ?? 'none'}:${p.periodKey}`
   const suppress = (t: ChannelTemplate, r: Recipient | null, reason: string, code: string) =>
     out.push({ channel: t.channel, templateKey: t.templateKey, purpose: t.purpose, recipient: r, status: 'suppressed', reason, dedupeKey: `${key(t, r)}:s:${code}` })
   for (const t of p.templates) {

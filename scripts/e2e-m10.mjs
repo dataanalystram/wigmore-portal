@@ -236,7 +236,9 @@ await t('Website personalisation: returning visit + existing customer + consent 
 // ============ Requirement 5: multichannel
 await t('Multichannel: a customer help request reaches the customer (portal + in-app), the delegated consultant (internal); email suppressed without consent; repeat deduped; outsiders refused', async () => {
   const sj = await jid('Contoso Analytics', 'improve-education')
-  const s = await as('sam'); await s.page.goto(`/workspace/journeys/${sj}`)
+  const s = await as('sam')
+  expect((await s.api('/portal-api/preferences', { serviceEmail: false })).ok(), 'service email off (seeded on for the reminder sweep)')
+  await s.page.goto(`/workspace/journeys/${sj}`)
   await s.page.click('[data-testid="request-help"]'); await s.page.waitForSelector('[data-testid="in-app-notice"]', { timeout: 15000 })
   await shot(s.page, 'multichannel-in-app-notice')
   await axe(s.page, 'journey with in-app notice')

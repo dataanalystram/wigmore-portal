@@ -142,10 +142,12 @@ test('multichannel: unauthorised → nothing decided or recorded; suppression an
   const none = planDelivery(policy({ consultants: [] }))
   assert.equal(by(none, 'consultant').status, 'suppressed'); assert.equal(by(none, 'consultant').recipient, null)
 })
-test('multichannel: dedupe keys are per event, journey, rule, channel, recipient and period; suppressed keys never block a later delivery', () => {
+test('multichannel: dedupe keys are per event, journey, rule, template, channel, recipient and period; suppressed keys never block a later delivery', () => {
   const ds = planDelivery(policy())
   assert.equal(new Set(ds.map((d) => d.dedupeKey)).size, ds.length)
-  assert.equal(by(ds, 'consultant').dedupeKey, 'help_requested:j1:help-request-route:internal:c1:2026-12-30')
+  const twoNone = planDelivery(policy({ consultants: [] })).filter((d) => d.recipient === null)
+  assert.equal(twoNone.length, 2); assert.notEqual(twoNone[0].dedupeKey, twoNone[1].dedupeKey, 'two suppressed records without a recipient do not collide')
+  assert.equal(by(ds, 'consultant').dedupeKey, 'help_requested:j1:help-request-route:consultant:internal:c1:2026-12-30')
   assert.equal(by(planDelivery(policy()), 'consultant').dedupeKey, by(ds, 'consultant').dedupeKey, 'same day: same key (database refuses the repeat)')
   assert.notEqual(by(planDelivery(policy({ periodKey: '2026-12-31' })), 'consultant').dedupeKey, by(ds, 'consultant').dedupeKey)
   const supp = by(ds, 'email').dedupeKey, prev = by(planDelivery(policy({ prefs: { serviceEmail: true } })), 'email').dedupeKey
