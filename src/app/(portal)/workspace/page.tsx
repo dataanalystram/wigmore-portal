@@ -8,6 +8,10 @@ import { Shell } from '@/components/Shell'
 import { ago, Empty, eventLabel, fmtDate, NextAction, stageLabel, Status, withUnit } from '@/components/ui'
 import type { ModuleKey } from '@/engine/experience'
 import { outcomeProgress } from '@/engine/outcomes'
+
+/** A measured duration in the unit a reader would use (round 2: "1440.0 min" read as a raw number). */
+const duration = (m: number | string | null | undefined) => { if (m === null || m === undefined || m === '') return '—'; const n = Number(m); if (!Number.isFinite(n)) return '—'
+  return n < 120 ? `${Math.round(n)} min` : n < 2880 ? `${(n / 60).toFixed(1).replace(/\.0$/, '')} h` : `${(n / 1440).toFixed(1).replace(/\.0$/, '')} d` }
 import { CONSENT_COOKIE, performanceGranted } from '@/lib/consent'
 import { content, objectives } from '@/portal/config'
 import { overview } from '@/portal/services'
@@ -28,6 +32,8 @@ export default async function Workspace() {
   const tid = (k: string) => { const n = seen.get(k) ?? 0; seen.set(k, n + 1); return n ? `journey-${k}-${n + 1}` : `journey-${k}` }
   const exp = o.experience
   const eng = (p: string) => o.engagements.find((e) => e.placement === p)
+  /** A Focus tag only tells the reader something when some journeys are not in a focus stage (design round 2). */
+  const allFocus = o.journeys.length > 0 && o.journeys.every((j) => j.focus)
   const tip = (m: ModuleKey) => { const e = eng('tooltip'); return e && e.anchor === m ? <Engagement e={e} /> : null }
   const Head = ({ id, m, children, extra }: { id: string; m: ModuleKey; children: ReactNode; extra?: ReactNode }) => <div className="section-title"><span className="title-with-tip"><h2 id={id}>{children}</h2>{tip(m)}</span>{extra}</div>
   const modules: Record<ModuleKey, () => ReactNode> = {
@@ -37,7 +43,7 @@ export default async function Workspace() {
       {o.assist.length === 0 && o.delayed.length === 0 ? <p className="small muted">No help requests or late milestones for your delegated customers.</p> : <ul className="list panel">
         {o.assist.map((x) => <li key={x.id} className="row-between" data-testid="assist-help"><Link href={x.journey_id ? `/workspace/journeys/${x.journey_id}` : '/workspace/messages'}>{x.subject}</Link><span className="xs dim mono">{ago(x.created_at)}</span></li>)}
         {o.delayed.map((m) => <li key={m.id} className="row-between" data-testid="assist-delayed"><Link href={`/workspace/journeys/${m.journey_id}?tab=delivery`}>Behind plan: {m.title}</Link><Status s="delayed" /></li>)}</ul>}</section>,
-    catalogue: () => card ? <section aria-labelledby="cat-h" data-testid="module-catalogue" key="catalogue"><Head id="cat-h" m="catalogue">Services by deal situation</Head><p className="small muted panel panel-pad">{card.body}</p></section> : null,
+    catalogue: () => card ? <section aria-labelledby="cat-h" data-testid="module-catalogue" key="catalogue"><Head id="cat-h" m="catalogue">Services by deal situation</Head><p className="small muted panel panel-pad" data-testid="content-card" data-rule={o.content?.rule?.ruleId}>{card.body}</p></section> : null,
     readiness: () => { const e = eng('checklist'); return e ? <div data-testid="module-readiness" key="readiness"><Engagement e={e} /></div> : null },
     journeys: () => <section aria-labelledby="obj-h" data-testid="module-journeys" key="journeys">
       <Head id="obj-h" m="journeys" extra={canAuthorProposal(actor) ? <Link href="/#objectives" className="btn btn-secondary btn-sm" data-testid="new-objective">New objective</Link> : undefined}>{exp?.journeysTitle ?? 'Active objectives'}</Head>
@@ -45,8 +51,8 @@ export default async function Workspace() {
         <ul className="list panel" data-testid="journey-list">
           {o.journeys.map((j) => (
             <li key={j.id} data-focus={j.focus || undefined}><Link className="row-link" href={`/workspace/journeys/${j.id}`} data-testid={tid(j.objective_key)}>
-              <span><strong>{j.objective_text ?? title(j.objective_key)}</strong><span className="xs muted" style={{ display: 'block' }}>{title(j.objective_key)} · {j.org_name} · updated {ago(j.updated_at)}</span></span>
-              <span className="row" style={{ gap: 8 }}>{j.focus && <span className="focus-tag">Focus</span>}<Status s={j.stage} /></span>
+              <span><strong>{j.objective_text ?? title(j.objective_key)}</strong><span className="xs muted" style={{ display: 'block' }}>{j.objective_text && j.objective_text !== title(j.objective_key) ? `${title(j.objective_key)} · ` : ''}{j.org_name} · updated {ago(j.updated_at)}</span></span>
+              <span className="row" style={{ gap: 8 }}>{j.focus && !allFocus && <span className="focus-tag">Focus</span>}<Status s={j.stage} /></span>
             </Link></li>))}
         </ul>)}
       {exp && exp.emphasis.length > 0 && o.journeys.length > 0 && <p className="xs dim" style={{ marginTop: 8 }} data-testid="emphasis-note">Ordered for your role: {exp.emphasis.map(stageLabel).join(', ')} first.</p>}
@@ -67,8 +73,8 @@ export default async function Workspace() {
     metrics: () => o.metrics ? <section className="panel panel-pad" data-testid="pilot-metrics" key="metrics"><p className="eyebrow">Pilot evidence (measured, not projected)</p>
       <dl className="kv" style={{ gridTemplateColumns: '1fr auto', marginTop: 8 }}>
         <dt>Journeys in scope</dt><dd className="num">{o.metrics.journeys}</dd><dt>Discovery completed</dt><dd className="num">{o.metrics.discovery_completed}</dd>
-        <dt>Avg discovery time</dt><dd className="num">{o.metrics.avg_discovery_minutes ?? '—'} min</dd><dt>Proposal versions</dt><dd className="num">{o.metrics.proposal_versions}</dd>
-        <dt>Avg time to approval</dt><dd className="num">{o.metrics.avg_minutes_to_approval ?? '—'} min</dd></dl>
+        <dt>Avg discovery time</dt><dd className="num">{duration(o.metrics.avg_discovery_minutes)}</dd><dt>Proposal versions</dt><dd className="num">{o.metrics.proposal_versions}</dd>
+        <dt>Avg time to approval</dt><dd className="num">{duration(o.metrics.avg_minutes_to_approval)}</dd></dl>
       <p className="xs dim" style={{ marginTop: 10 }}>No baseline recorded yet: no improvement is claimed.</p></section> : null,
     activity: () => <section aria-labelledby="act-h" data-testid="module-activity" key="activity"><Head id="act-h" m="activity">Recent activity</Head>
       {o.events.length === 0 ? <p className="small muted">No activity yet.</p> : <ul className="list panel">{o.events.map((e, i) => <li key={i} className="row-between"><span className="small">{e.by ?? 'Someone'} · {eventLabel(e.event)}</span><span className="xs dim mono">{ago(e.at)}</span></li>)}</ul>}
@@ -93,7 +99,6 @@ export default async function Workspace() {
           <aside className="stack">
             <NextAction d={o.nextAction} />
             {card && !order.includes('catalogue') && <section className="panel panel-pad" data-testid="content-card" data-rule={o.content?.rule?.ruleId}><p className="eyebrow">{card.kind === 'catalogue' ? 'For your conversations' : 'Relevant to your objective'}</p><h3 style={{ marginBottom: 8 }}>{card.title}</h3><p className="small muted">{card.body}</p>{card.kind === 'case-study' && <span className="fictional" style={{ marginTop: 10 }}>Fictional</span>}</section>}
-            {card && order.includes('catalogue') && <section className="panel panel-pad" data-testid="content-card" data-rule={o.content?.rule?.ruleId}><p className="eyebrow">For your conversations</p><h3>{card.title}</h3><p className="xs dim" style={{ marginTop: 6 }}>Full catalogue in the main column.</p></section>}
             {order.filter((m) => aside.includes(m)).map((m) => modules[m]())}
           </aside>
         </div>

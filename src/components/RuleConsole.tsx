@@ -42,10 +42,10 @@ export function RuleConsole({ rows }: { rows: Row[] }) {
           {rows.map(({ draft: d, published: p, hasUnpublished }) => (
             <tr key={d.ruleId} data-testid={`rule-${d.ruleId}`}>
               <td className="rule-name" data-testid={`rule-name-${d.ruleId}`}><strong>{d.name}</strong><span className="rule-meta"><span className="mono">{d.ruleId}</span> · <span className="mono">{d.trigger}</span></span></td>
-              <td><PriorityEdit value={d.priority} onSave={(n) => act(d.ruleId, { action: 'save_draft', priority: n }, 'Saved as draft: simulate, then publish')} testId={`priority-${d.ruleId}`} /></td>
-              <td className="num">{p ? `v${p.version}` : '—'}</td>
-              <td><span className={`status ${d.status === 'disabled' ? 'st-risk' : hasUnpublished ? 'st-warn' : 'st-ok'}`} data-testid={`rule-status-${d.ruleId}`}>{d.status === 'disabled' ? 'Disabled' : hasUnpublished ? 'Draft changes' : 'Published'}</span></td>
-              <td><div className="rule-actions">
+              <td data-label="Priority"><PriorityEdit value={d.priority} onSave={(n) => act(d.ruleId, { action: 'save_draft', priority: n }, 'Saved as draft: simulate, then publish')} testId={`priority-${d.ruleId}`} /></td>
+              <td className="num" data-label="Published">{p ? `v${p.version}` : '—'}</td>
+              <td data-label="Status"><span className={`status ${d.status === 'disabled' ? 'st-risk' : hasUnpublished ? 'st-warn' : 'st-ok'}`} data-testid={`rule-status-${d.ruleId}`}>{d.status === 'disabled' ? 'Disabled' : hasUnpublished ? 'Draft changes' : 'Published'}</span></td>
+              <td className="rule-actions-cell"><div className="rule-actions">
                 {hasUnpublished && <button className="btn btn-primary btn-sm" data-testid={`publish-${d.ruleId}`} data-loading={busy === `${d.ruleId}:publish`} onClick={() => act(d.ruleId, { action: 'publish' }, 'Published as a new version')}>Publish</button>}
                 {d.status !== 'disabled' && p && <button className="btn btn-ghost btn-sm" data-testid={`disable-${d.ruleId}`} onClick={() => act(d.ruleId, { action: 'disable' }, 'Rule disabled')}>Disable</button>}
                 {d.status === 'disabled' && <button className="btn btn-ghost btn-sm" data-testid={`enable-${d.ruleId}`} onClick={() => act(d.ruleId, { action: 'enable' }, 'Rule enabled')}>Enable</button>}

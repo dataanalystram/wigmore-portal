@@ -1,0 +1,4 @@
+# Reviewed false positives (exact fingerprints only; never a rule or path). Each one is prose, not a credential.
+# docs/DECISION-REGISTER.md line 3 at b7166ce: "authentication,\nprivacy/consent/retention" read as a generic API key
+# (entropy 3.5). Reworded in the next commit; the fingerprint stays because the commit is in history. Checked 30 Dec 2026.
+b7166cef947847241a20ce05d26941d70f334fa1:docs/DECISION-REGISTER.md:generic-api-key:3

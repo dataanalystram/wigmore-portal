@@ -1,7 +1,7 @@
 # Decision register (leadership)
 
-Open decisions that block a pilot or production use of the Wigmore Portal, grouped as commercial, authentication,
-privacy/consent/retention and operational. Each has the options, a recommendation labelled **Proposal** (this build's
+Open decisions that block a pilot or production use of the Wigmore Portal, grouped into four areas: commercial, sign-in,
+privacy and consent, and operations. Each has the options, a recommendation labelled **Proposal** (this build's
 suggestion, reversible), the owner, the impact if it stays undecided, and what it blocks. Gap ids (G..) refer to
 `docs/WORKFLOW.md` §6; requirement rows to `docs/COVERAGE-MATRIX.md`. Updated 30 Dec 2026 (M10).
 

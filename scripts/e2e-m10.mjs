@@ -154,7 +154,7 @@ await t('Engagement: notification and next-best-action card: CTA click recorded 
   await shot(s.page, 'engagement-notification-nba')
   await axe(s.page, 'workspace approver with notification')
   const corr = await attr(s.page, '[data-testid="engagement-card"]', 'data-correlation')
-  await s.page.click('[data-testid="engagement-card-cta"]'); await s.page.waitForURL('**/internal/approvals')
+  await s.page.click('[data-testid="engagement-card-cta"]'); await s.page.waitForURL('**/internal/approvals'); await s.page.waitForLoadState('networkidle')
   const pid = await principal('avery')
   for (let i = 0; i < 20 && !(await count(`SELECT count(*)::int n FROM portal.journey_events WHERE actor = $1 AND event = 'engagement_clicked' AND data->>'correlationId' = $2`, [pid, corr])); i++) await s.page.waitForTimeout(250)
   expect(await count(`SELECT count(*)::int n FROM portal.journey_events WHERE actor = $1 AND event = 'engagement_clicked' AND data->>'correlationId' = $2`, [pid, corr]) === 1, 'CTA click recorded')
@@ -278,6 +278,9 @@ await t('Evidence: consultant traces decision → impression → interaction wit
   const c = await as('cora'); await c.page.goto('/workspace'); await c.page.waitForSelector('[data-testid="engagement-card"]')
   const corr = await attr(c.page, '[data-testid="engagement-card"]', 'data-correlation')
   await c.page.click('[data-testid="engagement-card-cta"]'); await c.page.waitForURL('**/internal')
+  // Let the page's link prefetches finish before leaving: WebKit reports a prefetch cancelled by navigation as an uncaught
+  // "due to access control checks" error (run 52850708857, webkit core). A person reads the page before moving on too.
+  await c.page.waitForLoadState('networkidle')
   await c.page.goto('/internal/evidence'); await c.page.waitForSelector('[data-testid="evidence-table"]')
   const row = c.page.locator(`[data-testid="evidence-${corr}"]`)
   for (let i = 0; i < 10 && (await row.getAttribute('data-clicks').catch(() => '0')) !== '1'; i++) { await c.page.waitForTimeout(400); await c.page.reload() }

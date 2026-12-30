@@ -49,6 +49,46 @@ jobs:
         with: { persist-credentials: false }
       - run: pipx run semgrep==1.183.0 scan --error --metrics=off --config p/typescript --config p/nextjs --config p/owasp-top-ten --config p/nodejs --config p/secrets --exclude src/migrations --exclude src/payload-types.ts --exclude .next
 
+  migration-snapshot:
+    # Payload's next `migrate:create` diffs the config against the newest *.json snapshot in src/migrations. If that
+    # snapshot is stale (a hand-written migration without its JSON), the next generated migration repeats it. This job
+    # applies every migration, then asks Payload to generate one: anything generated means the snapshot is stale.
+    # The generated files are uploaded so the snapshot can be committed; nothing here writes to the repository.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_USER: ci, POSTGRES_PASSWORD: ci, POSTGRES_DB: wp_snap, POSTGRES_INITDB_ARGS: '--auth-local=scram-sha-256 --auth-host=scram-sha-256' }
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U ci" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URI: postgres://ci:ci@localhost:5432/wp_snap
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - run: git config --global init.defaultBranch main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Payload migration snapshot matches the config (no schema drift)
+        run: |
+          export PAYLOAD_SECRET=$(openssl rand -hex 32)
+          npx payload migrate
+          timeout 300 npx payload migrate:create snapshot_check --skip-empty < /dev/null > /tmp/snap.log 2>&1; RC=$?
+          cat /tmp/snap.log
+          NEW=$(git status --porcelain --untracked-files=all src/migrations)
+          if [ -n "$NEW" ]; then mkdir -p snapshot-out; cp -r src/migrations/. snapshot-out/; git diff src/migrations/index.ts > snapshot-out/index.diff || true
+            echo "::error::Payload schema drift: migrate:create generated files ($NEW); the newest snapshot does not match the config"; exit 1; fi
+          [ $RC -eq 0 ] || { echo "::error::migrate:create exited $RC"; exit 1; }
+          echo "snapshot current: migrate:create generated nothing"
+      - name: Upload generated migration (only when drift was found)
+        if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with: { name: migration-snapshot, path: snapshot-out/, if-no-files-found: ignore }
+
   test:
     # Pinned: ubuntu-latest moved to 26.04, which Playwright 1.56.1 has no Chromium build for (run 52789674008).
     runs-on: ubuntu-24.04

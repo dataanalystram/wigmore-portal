@@ -45,7 +45,7 @@ export default async function Evidence({ searchParams }: { searchParams: Promise
           <label>Outcome<select name="outcome" defaultValue={f.outcome ?? ''} className="select" style={fit(['Any outcome', ...OUTCOMES])} data-testid="filter-outcome"><option value="">Any outcome</option>{OUTCOMES.map((t) => <option key={t} value={t}>{t}</option>)}</select></label>
           <label>Engagement<select name="event" defaultValue={f.event ?? ''} className="select" style={fit(['Any', ...EVENTS.map(([, l]) => l)])} data-testid="filter-event"><option value="">Any</option>{EVENTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
           <label>Days<select name="days" defaultValue={String(f.days)} className="select" style={fit(['400'])} data-testid="filter-days">{[1, 7, 30, 90, 400].map((d) => <option key={d} value={d}>{d}</option>)}</select></label>
-          <div className="row"><button className="btn btn-primary btn-sm" data-testid="filter-apply">Apply</button><Link className="btn btn-ghost btn-sm" href="/internal/evidence" data-testid="filter-reset">Reset</Link></div>
+          <div className="row filter-actions"><button className="btn btn-primary" data-testid="filter-apply">Apply</button><Link className="btn btn-ghost" href="/internal/evidence" data-testid="filter-reset">Reset</Link></div>
         </form>
         <dl className="evidence-totals" data-testid="evidence-totals">
           {([['Decisions', e.totals.decisions], ['Impressions', e.totals.impressions], ['Interactions', e.totals.clicks], ['Dismissals', e.totals.dismissals], ['Completions', e.totals.completions], ['Deliveries', e.totals.deliveries]] as const).map(([k, n]) =>
@@ -56,14 +56,14 @@ export default async function Evidence({ searchParams }: { searchParams: Promise
           <div className="panel table-wrap" tabIndex={0} role="region" aria-label="Decisions table"><table className="table evidence-table" data-testid="evidence-table"><thead><tr><th>When · trigger</th><th>Rule · version</th><th>Outcome and reasons</th><th>Journey</th><th className="num">Shown</th><th className="num">Clicked</th><th className="num">Dismissed</th><th className="num">Completed</th></tr></thead><tbody>
             {e.rows.slice(0, SHOW).map((r) => { const why = reasonOf(r, r.rule_id); return (
               <tr key={r.correlation_id} data-testid={`evidence-${r.correlation_id}`} data-rule={r.rule_id ?? 'default'} data-impressions={r.impressions} data-clicks={r.clicks} data-dismissals={r.dismissals} data-completions={r.completions}>
-                <td><span className="xs dim mono">{ago(r.at)}</span><span className="mono xs" style={{ display: 'block' }}>{r.trigger}</span></td>
-                <td>{r.rule_id ? <><span className="mono xs">{r.rule_id}</span><span className="xs dim" style={{ display: 'block' }}>v{r.rule_version}</span></> : <span className="xs dim">neutral default</span>}</td>
-                <td><span className={`status ${OUTCOME_TONE[r.outcome] ?? ''}`}>{r.outcome}</span>
-                  <details className="why-details"><summary className="xs">Why ({why.considered} rules considered)</summary><p className="xs muted">{why.summary}</p>
+                <td data-label="When · trigger"><span className="xs dim mono">{ago(r.at)}</span><span className="mono xs" style={{ display: 'block' }}>{r.trigger}</span></td>
+                <td data-label="Rule · version">{r.rule_id ? <><span className="mono xs">{r.rule_id}</span><span className="xs dim" style={{ display: 'block' }}>v{r.rule_version}</span></> : <span className="xs dim">neutral default</span>}</td>
+                <td data-label="Outcome and reasons"><span className={`status ${OUTCOME_TONE[r.outcome] ?? ''}`}>{r.outcome}</span>
+                  <details className="why-details"><summary className="xs">Why ({why.considered} {why.considered === 1 ? 'rule' : 'rules'} considered)</summary><p className="xs muted">{why.summary}</p>
                     {why.checks.length > 0 && <ul className="checks">{why.checks.map((c, i) => <li key={i} className="xs" data-pass={c.pass}><span aria-hidden="true">{c.pass ? '✓' : '✕'}</span> {c.test}<span className="sr-only">{c.pass ? ' passed' : ' failed'}</span></li>)}</ul>}
                     {why.ineligible.length > 0 && <ul className="checks">{why.ineligible.map((x) => <li key={x.ruleId} className="xs" data-pass="false"><span aria-hidden="true">✕</span> <span className="mono">{x.ruleId}</span>: {x.reason}</li>)}</ul>}</details></td>
-                <td className="xs">{r.journey_id ? <><span>{r.org_name}</span><span className="dim" style={{ display: 'block' }}>{r.objective_key} · {stageLabel(r.journey_stage)}</span></> : <span className="dim">no journey</span>}</td>
-                <td className="num">{r.impressions}</td><td className="num">{r.clicks}</td><td className="num">{r.dismissals}</td><td className="num">{r.completions}</td>
+                <td className="xs" data-label="Journey">{r.journey_id ? <><span>{r.org_name}</span><span className="dim" style={{ display: 'block' }}>{r.objective_key} · {stageLabel(r.journey_stage)}</span></> : <span className="dim">no journey</span>}</td>
+                <td className="num" data-label="Shown">{r.impressions}</td><td className="num" data-label="Clicked">{r.clicks}</td><td className="num" data-label="Dismissed">{r.dismissals}</td><td className="num" data-label="Completed">{r.completions}</td>
               </tr>) })}
           </tbody></table></div>}
           {e.rows.length > SHOW && <p className="xs dim" data-testid="evidence-truncated">Showing the latest {SHOW} of {e.rows.length} decisions. Narrow the filters to see older ones.</p>}

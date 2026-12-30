@@ -334,7 +334,7 @@ p, li, dd { overflow-wrap: anywhere; } /* long ids, rule keys and e-mail subject
 .rule-name strong { display: block; font-weight: 500; line-height: 1.35; }
 .rule-meta { display: block; margin-top: 2px; font-size: var(--t-xs); color: var(--dim); overflow-wrap: anywhere; }
 .rule-meta .mono { font-size: .7rem; }
-.rule-actions { display: flex; gap: 4px; justify-content: flex-end; flex-wrap: nowrap; } /* pass 5 round 1: Disable / Roll back stacked into tall rows */
+.rule-actions { display: flex; gap: 4px; justify-content: flex-start; flex-wrap: nowrap; } /* round 2: left-aligned so Disable lines up across rows */ /* pass 5 round 1: Disable / Roll back stacked into tall rows */
 .rule-table td.rule-name { min-width: 220px; }
 
 /* outcome meter: target and baseline marks; a result beyond target extends the scale instead of clamping */
@@ -413,4 +413,34 @@ p, li, dd { overflow-wrap: anywhere; } /* long ids, rule keys and e-mail subject
   .eng { padding: var(--s-4); } .eng-banner { border-radius: 0 10px 10px 0; }
   .filters > label { flex: 1 1 100%; } .filters .select { min-width: 0; width: 100% !important; }
   .evidence-totals { grid-template-columns: repeat(2, minmax(0, 1fr)); } .evidence-totals > div:nth-child(odd) { border-left: 0; } .evidence-totals > div:nth-child(4) { border-left: 1px solid var(--line); } .evidence-totals > div:nth-child(n+3) { border-top: 1px solid var(--line); }
+}
+
+/* ---- M10 design round 2 (screenshots of run 52850708857) */
+/* evidence filters: controls and actions share one 40px baseline; option text at table size */
+.filters .select { height: 40px; font-size: var(--t-sm); }
+.filters .filter-actions { gap: 4px; }
+/* Stacked tables: below these widths a row becomes a card with its own labels instead of a crushed grid.
+   The header row stays in the accessibility tree (visually hidden, not display:none). */
+.evidence-table td[data-label]::before, .rule-table td[data-label]::before { content: none; }
+@media (max-width: 900px) {
+  .evidence-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .evidence-table, .evidence-table tbody { display: block; width: 100%; }
+  .evidence-table tr { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-3) var(--s-4); padding: var(--s-4); border-bottom: 1px solid var(--line); }
+  .evidence-table tbody tr:last-child { border-bottom: 0; }
+  .evidence-table td { display: block; padding: 0; border: 0; text-align: left; min-width: 0; }
+  .evidence-table td:nth-child(1), .evidence-table td:nth-child(2) { grid-column: span 2; }
+  .evidence-table td:nth-child(3), .evidence-table td:nth-child(4) { grid-column: 1 / -1; }
+  .evidence-table td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 2px; font-family: var(--mono); font-size: .62rem; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); }
+  .evidence-table .why-details { max-width: none; }
+}
+@media (max-width: 720px) {
+  .rule-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .rule-table, .rule-table tbody { display: block; width: 100%; }
+  .rule-table tr { display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: end; gap: var(--s-2) var(--s-5); padding: var(--s-4); border-bottom: 1px solid var(--line); }
+  .rule-table tbody tr:last-child { border-bottom: 0; }
+  .rule-table td, .rule-table td:nth-child(n+2) { display: block; padding: 0; border: 0; width: auto; min-width: 0; }
+  .rule-table td.rule-name { grid-column: 1 / -1; min-width: 0; }
+  .rule-table td.rule-actions-cell { grid-column: 1 / -1; }
+  .rule-table td.rule-actions-cell:empty, .rule-table td.rule-actions-cell:has(.rule-actions:empty) { display: none; }
+  .rule-table td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 4px; font-family: var(--mono); font-size: .62rem; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); }
 }
