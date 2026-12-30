@@ -194,7 +194,7 @@ UNTESTED (reason):
 - Email delivery: preview adapter only, by design.
 
 
-## M10: Personalisation and engagement completion: complete in CI (run PENDING)
+## M10: Personalisation and engagement completion: complete in CI (run 52858060005)
 
 Scope: Ram's ten M10 requirements (personalisation configuration, persona experiences, website personalisation,
 in-app engagement, multichannel, evidence, end-to-end coverage, design and accessibility, security and regression,
@@ -247,10 +247,10 @@ delivery boundaries). Requirement-by-requirement status: `docs/COVERAGE-MATRIX.m
 | 52850708857 | b7166ce | `secrets-scan` failed; m10 Chromium 14/14, Firefox 9/9, WebKit 8/9 | gitleaks false positive; WebKit reported cancelled prefetches on `/internal` as uncaught errors → reword + fingerprint; wait for idle before leaving (41d0b85) |
 | 52853576986 | 41d0b85 | `migration-snapshot` failed (expected: no snapshot yet), WebKit 8/9 | the same WebKit error moved to `/workspace/messages` (second failed attempt to avoid it) → documented WebKit difference; snapshot committed (d601224) |
 | 52855775438 | d601224 | `dependencies` failed; everything else green (m10 Chromium 14/14, Firefox 9/9, WebKit 9/9 with 0 prefetch lines) | new js-yaml advisory → lockfile patch; docs, inventory and screenshots |
-| **PENDING** | **PENDING** | **all green** | PENDING |
-| PENDING | PENDING (main) | PENDING | merge of PR #1 |
+| **52858060005** | **47a058e** | **all green**: secrets-scan, dependencies, static-analysis, migration-snapshot, test (WebKit 0 prefetch lines) | final PR head evidence; inventory regenerated from its `interactions.json` (identical to 52855775438) |
+| see "M10 baseline" | merge of PR #1 (main) | recorded after the merge | merge of PR #1 |
 
-**Counts in run PENDING (job `test`):** unit 56/56, contract 27/27, guard 5/5, DB as `portal_app` 32/32 (25 + 7),
+**Counts in run 52858060005 (job `test`):** unit 56/56, contract 27/27, guard 5/5, DB as `portal_app` 32/32 (25 + 7),
 headers/CSP 174/174, client bundle scan clean, e2e Chromium 35/35, e2e-m10 Chromium full 14/14, e2e-faults 3/3,
 e2e-m10 Firefox core 9/9, e2e-m10 WebKit core 9/9.
 
@@ -259,7 +259,7 @@ e2e-m10 Firefox core 9/9, e2e-m10 WebKit core 9/9.
 nothing for the same steps. Two attempts to avoid it by waiting for the network to go idle only moved it to the next page
 left mid-prefetch (runs 52850708857, 52853576986), so per the stop rule it is now counted, not chased: the console check
 in WebKit sets aside that exact message shape and writes every instance to `e2e-m10-webkit-console.json`
-(`webkitPrefetchAborts`); any other error still fails. It is intermittent: run 52855775438 had 0 such lines, run PENDING had 0. Whether real Safari does
+(`webkitPrefetchAborts`); any other error still fails. It is intermittent: run 52855775438 had 0 such lines, run 52858060005 had 0. Whether real Safari does
 the same is UNTESTED.
 
 UNTESTED (reason):

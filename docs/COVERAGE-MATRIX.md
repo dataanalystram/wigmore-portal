@@ -2,8 +2,8 @@
 
 One row per requirement: the ten M10 requirements with their sub-points (R1–R10), then the personalisation and
 engagement items from the master spec and the workshop (W1–W12). All evidence is from GitHub Actions on this repository;
-nothing below is claimed from a local run. Final green run: **PENDING** on commit `PENDING` (branch `m10`, PR #1) and
-**PENDING** on `main` after the merge. Jobs: `secrets-scan` (gitleaks), `dependencies` (npm audit gate),
+nothing below is claimed from a local run. Final green run: **52858060005** on commit `47a058e` (branch `m10`, PR #1); the `main` run after
+the merge is recorded as the M10 baseline in `docs/MILESTONES.md`. Jobs: `secrets-scan` (gitleaks), `dependencies` (npm audit gate),
 `static-analysis` (Semgrep), `migration-snapshot` (Payload schema drift), `test` (typecheck, unit, contract, guard,
 migrations, DB as `portal_app`, production build, bundle scan, headers/CSP, e2e Chromium, e2e-m10 Chromium full,
 e2e-faults, e2e-m10 Firefox and WebKit core).
@@ -32,7 +32,7 @@ Final status values: **Done with CI evidence**, **Partial**, **Simulated by desi
 
 | # | Original requirement | Existing implementation | Supporting code / screen | Actual test evidence (run / job / test) | Missing | Changes made (M10) | Final status |
 |---|---|---|---|---|---|---|---|
-| R1.1 | Administrators configure personalisation through Payload without code | Payload collections `personalization-rules`, `engagement-templates`, `content-variants` with field validators; drafts and versions on | `src/collections/config.ts`; `/admin` | PENDING `test`: unit `payload validators: every M10 rule and in-app template is valid configuration`, `… malformed frequency, eligibility, steps and CTA links are refused`; e2e S8 `Admin: simulate draft rule … → publish → customer sees it` | — | M10 added placement, frequency, in-app kinds, steps, CTA (migration `20261230_220000_m10_engagement` + snapshot) | Done with CI evidence |
+| R1.1 | Administrators configure personalisation through Payload without code | Payload collections `personalization-rules`, `engagement-templates`, `content-variants` with field validators; drafts and versions on | `src/collections/config.ts`; `/admin` | 52858060005 `test`: unit `payload validators: every M10 rule and in-app template is valid configuration`, `… malformed frequency, eligibility, steps and CTA links are refused`; e2e S8 `Admin: simulate draft rule … → publish → customer sees it` | — | M10 added placement, frequency, in-app kinds, steps, CTA (migration `20261230_220000_m10_engagement` + snapshot) | Done with CI evidence |
 | R1.2 | Triggers | `trigger` select: portal_visit, objective_selected, answer_saved, assessment_incomplete, discovery_completed, proposal_submitted, proposal_approved, milestone_delayed, outcome_recorded, help_requested | `src/engine/decision.ts` `TRIGGERS` | unit `decide: returning customer gets resume …`; DB `answers: the Skilljar answer triggers the configured rule`; e2e S2, S4; m10 `Multichannel …` (help_requested) | — | `help_requested` added | Done with CI evidence |
 | R1.3 | Audiences and eligibility | `eligibility` JSON: roles, stages, orgKinds, consent, drafts, dates | `src/engine/decision.ts`, `conditions.ts` | unit `eligibility: drafts, disabled, dates, audience, frequency cap`; m10 `Rule preview …` (core) shows `audience: role not targeted` | — | consent gate (`eligibility.consent`) | Done with CI evidence |
 | R1.4 | Conditions | `conditions` JSON (all / any / not / ctx), unknown operators fail closed | `src/engine/conditions.ts` | unit `conditions: all/any/not, ctx, unknown ops fail closed`, `preview: every leaf condition is explained with the value it saw` | — | condition-by-condition explanation | Done with CI evidence |
@@ -108,7 +108,7 @@ Final status values: **Done with CI evidence**, **Partial**, **Simulated by desi
 |---|---|---|---|---|---|---|---|
 | R7.1 | Every seeded objective × relevant persona | 8 published objectives × prospect, customer, AE, consultant start on their own question set; partner, approver, admin refused | — | m10 `Objectives × personas …` (Chromium) | Firefox/WebKit run the core subset only | — | Done with CI evidence |
 | R7.2 | Buttons, forms, navigation, permissions, configuration controls, workflows work | Crawl of 17 pages × 9 personas; access matrix; workflow runs | `docs/INTERACTION-INVENTORY.md` | m10 `Interaction crawl …` (every control named, every internal link resolves); e2e `Access matrix` ×2, `Navigation …`, Workflow ×4 | — | inventory | Done with CI evidence |
-| R7.3 | Identify incomplete, decorative, placeholder or nonfunctional interactions | Inventory classifies every control family | `docs/INTERACTION-INVENTORY.md` | PENDING `test` artifact `interactions.json` | — | **Correct** on the summary opened the saved position, not the named question: fixed (`?q=`), asserted in e2e `Runner controls …` | Done with CI evidence |
+| R7.3 | Identify incomplete, decorative, placeholder or nonfunctional interactions | Inventory classifies every control family | `docs/INTERACTION-INVENTORY.md` | 52858060005 `test` artifact `interactions.json` | — | **Correct** on the summary opened the saved position, not the named question: fixed (`?q=`), asserted in e2e `Runner controls …` | Done with CI evidence |
 | R7.4 | Distinguish intentionally simulated integrations from missing functionality | Inventory class "simulated-by-design" (dev sign-in, email preview, reminder sweep) | same | same | — | — | Done with CI evidence |
 | R7.5 | Payload admin screens | Real Payload admin | `/admin` | link only | Admin UI flow under its CSP | — | Untested |
 
@@ -123,19 +123,19 @@ Final status values: **Done with CI evidence**, **Partial**, **Simulated by desi
 | R8.5 | Keyboard navigation | Skip link, focus ring, runner by keyboard, Enter/Escape on engagements, focus after dismissal | — | e2e `Keyboard only …`, `Keyboard: skip link …`; m10 `Engagement …` (core) | — | — | Done with CI evidence |
 | R8.6 | Automated accessibility | axe wcag2a/2aa/21aa, serious/critical fail; duplicate test ids fail | — | e2e (68 page states), m10 (every screen it captures) | — | — | Done with CI evidence |
 | R8.7 | Real Safari, real devices, screen reader | — | — | none | Manual passes | — | Untested |
-| R8.8 | Professional, premium, Wigmore branding | Site tokens (#0a0a0a, #4f8cff, Inter + mono labels, hairline cards) | `src/app/(portal)/portal.css` | screenshots of PENDING | — | round 2 fixes (`docs/DESIGN-REVIEW.md`) | Done with CI evidence |
+| R8.8 | Professional, premium, Wigmore branding | Site tokens (#0a0a0a, #4f8cff, Inter + mono labels, hairline cards) | `src/app/(portal)/portal.css` | screenshots in `docs/screenshots/m10` from run 52855775438; same set in the artifact of run 52858060005 | — | round 2 fixes (`docs/DESIGN-REVIEW.md`) | Done with CI evidence |
 
 ## R9 Security and regression
 
 | # | Original requirement | Existing implementation | Supporting code / screen | Actual test evidence | Missing | Changes made | Final status |
 |---|---|---|---|---|---|---|---|
-| R9.1 | Re-run security tests | gitleaks, npm audit gate, Semgrep, client bundle scan, headers and nonce CSP | `.github/workflows/ci.yml` | PENDING `secrets-scan`, `dependencies`, `static-analysis` success; `test`: bundle scan OK, headers 174/174 | — | gitleaks false positive in DECISION-REGISTER reworded and its one fingerprint ignored; js-yaml 4.3.2 → 4.3.3 (GHSA-2xrw-5p2q-h55j, published 30 Dec 2026) | Done with CI evidence |
+| R9.1 | Re-run security tests | gitleaks, npm audit gate, Semgrep, client bundle scan, headers and nonce CSP | `.github/workflows/ci.yml` | 52858060005 `secrets-scan`, `dependencies`, `static-analysis` success; `test`: bundle scan OK, headers 174/174 | — | gitleaks false positive in DECISION-REGISTER reworded and its one fingerprint ignored; js-yaml 4.3.2 → 4.3.3 (GHSA-2xrw-5p2q-h55j, published 30 Dec 2026) | Done with CI evidence |
 | R9.2 | Tenant isolation | RLS forced on every portal table, `portal_app` NOSUPERUSER NOBYPASSRLS | `db/portal/*.sql`, `ci/migrate-verified.sh` | DB `rls:` ×7, `idor:` ×2; e2e `IDOR` sweep, `Negative: cross-org …` | — | — | Done with CI evidence |
 | R9.3 | Approval | Database triggers, exact version, no self-approval | — | DB `approval:` ×4, `review outcomes …`; e2e S1, S7, `Proposal lifecycle …` | — | — | Done with CI evidence |
 | R9.4 | Validation | Strict validators, 422 with nothing stored | `src/lib/validate.ts` | unit `validation:` ×5, `validator:` ×3; DB `answers: validation failure …`; e2e S1 | — | — | Done with CI evidence |
 | R9.5 | Functional regression | All older suites rerun | — | e2e 35/35, DB 32/32 (25 + 7), unit 56/56 | — | — | Done with CI evidence |
-| R9.6 | Skipped tests are not successes | e2e-m10 counts only tests that ran in that browser and lists them in its result file | `scripts/e2e-m10.mjs` `t()` | result files `e2e-m10-<browser>.json` in the PENDING artifact | — | — | Done with CI evidence |
-| R9.7 | Schema migrations stay consistent | Payload snapshot regenerated; drift fails CI | `src/migrations/20261230_220000_m10_engagement.json` | PENDING `migration-snapshot`: `migrate:create` generated nothing | — | job added; snapshot from run 52853576986 (its SQL equalled the hand-written migration) | Done with CI evidence |
+| R9.6 | Skipped tests are not successes | e2e-m10 counts only tests that ran in that browser and lists them in its result file | `scripts/e2e-m10.mjs` `t()` | result files `e2e-m10-<browser>.json` in the 52858060005 artifact | — | — | Done with CI evidence |
+| R9.7 | Schema migrations stay consistent | Payload snapshot regenerated; drift fails CI | `src/migrations/20261230_220000_m10_engagement.json` | 52858060005 `migration-snapshot`: `migrate:create` generated nothing | — | job added; snapshot from run 52853576986 (its SQL equalled the hand-written migration) | Done with CI evidence |
 | R9.8 | Document genuine failures and limitations | Path to green and UNTESTED list | `docs/MILESTONES.md` M10 | — | — | — | Done with CI evidence |
 
 ## R10 Delivery boundaries
@@ -147,7 +147,7 @@ Final status values: **Done with CI evidence**, **Partial**, **Simulated by desi
 | R10.3 | Neo4j boundary | Ontology port, local seeded adapter, fake graph | same | contract `ontology contract …` ×4 | Real graph | — | Simulated by design |
 | R10.4 | LangGraph boundary | Workflow executor port, idempotent local executor | same | contract `workflow contract …` ×3; DB `workflow: a repeated execution …` | Real runtime (DR-O2) | — | Simulated by design |
 | R10.5 | No invented pricing, customer data or commercial policy | Fictional packages only (validator), fictional labels, demo organisations | `src/collections/config.ts` `packages` | unit `commercial: … pricing only for fictional packages` | Real price book (DR-C1) | — | Requires Mark |
-| R10.6 | No deploy, no spending, website unmodified | CI has no deploy step; read-only website clone | `.github/workflows/ci.yml` | PENDING job list (no deploy job) | — | — | Done with CI evidence |
+| R10.6 | No deploy, no spending, website unmodified | CI has no deploy step; read-only website clone | `.github/workflows/ci.yml` | 52858060005 job list (no deploy job) | — | — | Done with CI evidence |
 | R10.7 | Leadership decision register | 18 decisions: commercial, sign-in, privacy and consent, operations | `docs/DECISION-REGISTER.md` | — | Decisions themselves | written in M10 | Requires Mark |
 
 ## W: master spec and workshop items on personalisation and engagement

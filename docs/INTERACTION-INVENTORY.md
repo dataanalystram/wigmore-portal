@@ -1,6 +1,6 @@
 # Interaction inventory (M10)
 
-Generated from the interaction crawl in `scripts/e2e-m10.mjs` (test `Interaction crawl`), browser chromium, CI run 52855775438 (job `test`, artifact `evidence`, `test-results/interactions.json`). The crawl visits 17 distinct pages as 9 personas (anonymous included) and records every link, button, form control, summary and tab: 662 control instances in 195 distinct controls, grouped below into 36 families. All data is fictional.
+Generated from the interaction crawl in `scripts/e2e-m10.mjs` (test `Interaction crawl`), browser chromium, CI run 52858060005 (job `test`, artifact `evidence`, `test-results/interactions.json`). The crawl visits 17 distinct pages as 9 personas (anonymous included) and records every link, button, form control, summary and tab: 662 control instances in 195 distinct controls, grouped below into 36 families. All data is fictional.
 
 Classes: **functional** (does what it says against the real database, with a test), **simulated-by-design** (stands in for an integration that is not approved yet: dev sign-in for Keycloak, preview-only email), **placeholder** (visible but does nothing yet), **broken** (does not do what it says).
 
