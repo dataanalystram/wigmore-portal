@@ -1,0 +1,31 @@
+import Link from 'next/link'
+import { notFound, redirect } from 'next/navigation'
+import { getActor } from '@/auth/actor'
+import { Discovery } from '@/components/Discovery'
+import { Shell } from '@/components/Shell'
+import { loadJourney } from '@/portal/services'
+import { canContribute } from '@/portal/types'
+
+export const dynamic = 'force-dynamic'
+export const metadata = { title: 'Discovery' }
+export default async function Discover({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params
+  const actor = await getActor()
+  if (!actor) redirect(`/sign-in?next=/workspace/journeys/${id}/discover`)
+  const d = await loadJourney(actor, id)
+  if (!d) notFound()
+  const locked = !canContribute(actor) || !['discover', 'clarify', 'recommend', 'validate'].includes(d.journey.stage)
+  return (
+    <Shell actor={actor}>
+      <div className="container page">
+        <header className="page-head">
+          <p className="eyebrow"><Link href={`/workspace/journeys/${id}`}>{d.journey.org_name}</Link> / Discovery</p>
+          <h1>{d.objective?.title ?? d.journey.objective_key}</h1>
+          {d.journey.objective_text && <p className="lead">“{d.journey.objective_text}”</p>}
+        </header>
+        {locked && <div className="callout" style={{ marginBottom: 24 }} data-testid="discovery-locked"><h4>Read only</h4><p>Answers are locked once a proposal is in commercial review, or your role views this journey without editing.</p></div>}
+        <Discovery journeyId={id} qs={d.qs} initial={d.answers} startAt={d.journey.current_qid} locked={locked} />
+      </div>
+    </Shell>
+  )
+}
