@@ -60,7 +60,7 @@ export default async function JourneyPage({ params, searchParams }: { params: Pr
               {GROUPS.filter(([g]) => d.summary.groups[g as keyof typeof d.summary.groups].length).map(([g, label]) => (
                 <div key={g} className="summary-group"><h3>{label}</h3><div>{d.summary.groups[g as keyof typeof d.summary.groups].map((r) => (
                   <div key={r.qid} className="answer-row" data-testid={`summary-${r.qid}`}><span className="q">{r.question}</span><span style={{ color: r.state === 'answered' ? 'var(--fg)' : 'var(--warn)' }}>{r.answer}</span>
-                    {canContribute(actor) && ['discover', 'recommend', 'validate'].includes(j.stage) ? <Link className="xs dim" href={`/workspace/journeys/${id}/discover`} data-testid={`correct-${r.qid}`}>Correct</Link> : <span />}</div>))}</div></div>))}
+                    {canContribute(actor) && ['discover', 'recommend', 'validate'].includes(j.stage) ? <Link className="xs dim" href={`/workspace/journeys/${id}/discover?q=${r.qid}`} data-testid={`correct-${r.qid}`}>Correct</Link> : <span />}</div>))}</div></div>))}
               {Object.values(d.summary.groups).every((x) => x.length === 0) && <Empty title="No answers yet" action={<Link className="btn btn-primary" href={`/workspace/journeys/${id}/discover`}>Start discovery</Link>}>The summary fills in as you answer.</Empty>}
             </section>
             <aside className="stack">

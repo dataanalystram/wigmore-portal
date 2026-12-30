@@ -6,6 +6,9 @@ import { MigrateUpArgs, MigrateDownArgs, sql } from '@payloadcms/db-postgres'
  * - engagement-templates: channel `in_app`; new fields kind, anchor, ctaLabel, ctaHref, dismissible, steps.
  * Every column exists twice: on the collection table and as version_<field> on its _v versions table (drafts).
  * ALTER TYPE … ADD VALUE is safe in a transaction on PostgreSQL 17 (the value is used only after commit, by the seed).
+ * Snapshot: 20261230_220000_m10_engagement.json is the schema snapshot Payload generated after this migration (CI job
+ * `migration-snapshot`, run 52853576986). The SQL Payload generated with it was these same 24 statements (order and
+ * IF NOT EXISTS aside), so the next `migrate:create` diffs from M10 instead of repeating it; that job now fails on drift.
  */
 export async function up({ db }: MigrateUpArgs): Promise<void> {
   await db.execute(sql`

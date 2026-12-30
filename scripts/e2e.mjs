@@ -442,7 +442,8 @@ await t('Runner controls: text answer, back keeps the saved value, jump list, pr
   const saved = (await db.query(`SELECT value FROM portal.answers WHERE journey_id = $1 AND qid = 'other_platform'`, [id])).rows[0]
   expect(JSON.stringify(saved?.value) === '"Docebo"', `answer persisted server-side (${JSON.stringify(saved?.value)})`)
   await a.page.goto(`/workspace/journeys/${id}`); await a.page.waitForSelector('[data-testid="summary-other_platform"]')
-  await a.page.click('[data-testid="correct-other_platform"]'); await a.page.waitForURL('**/discover')
+  await a.page.click('[data-testid="correct-other_platform"]'); await a.page.waitForURL('**/discover?q=other_platform')
+  await a.page.waitForSelector('[data-testid="question-form"][data-qid="other_platform"]', { timeout: 10000 }) // Correct opens the question it names
   for (const [tab, empty] of [['recommendation', 'no-recommendation'], ['roadmap', 'no-roadmap'], ['proposal', 'no-proposal'], ['delivery', 'no-delivery']]) {
     await a.page.goto(`/workspace/journeys/${id}`); await a.page.click(`[data-testid="tab-${tab}"]`)
     await a.page.waitForSelector(`[data-testid="${empty}"]`); expect(new URL(a.page.url()).searchParams.get('tab') === tab, `tab-${tab} sets ?tab`)

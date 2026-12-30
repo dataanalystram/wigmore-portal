@@ -23,6 +23,10 @@ if (!engine) throw new Error(`unknown E2E_BROWSER ${BROWSER}`)
 const browser = await engine.launch()
 const results = [], axeReport = [], consoleLog = []
 const EXPECTED_4XX = /^(Failed to load resource: the server responded with a status of 4\d\d|.*status of 4\d\d)/
+// Documented browser-specific failure (docs/MILESTONES.md M10, docs/COVERAGE-MATRIX.md): Playwright's WebKit on Linux reports a
+// Next.js RSC prefetch (`?_rsc=`) cancelled by navigation as an uncaught "… due to access control checks." error. Counted
+// and written to the console result file, never silently dropped; WebKit only, that exact shape only. Real Safari: UNTESTED.
+const WEBKIT_PREFETCH_ABORT = /^uncaught: \S*[?&]_rsc=[A-Za-z0-9_-]+ due to access control checks\.?$/
 const newContext = browser.newContext.bind(browser)
 browser.newContext = async (o) => {
   const c = await newContext(o)
@@ -297,6 +301,12 @@ await t('Evidence: consultant traces decision → impression → interaction wit
   expect(rules.length >= 1 && rules.every((r) => r === 'help-request-route'), `rule filter: ${rules.join(',')}`)
   await c.page.goto('/internal/evidence?event=clicked'); const clicked = await c.page.locator('[data-testid="evidence-table"] tbody tr').evaluateAll((rs) => rs.map((r) => r.getAttribute('data-clicks')))
   expect(clicked.length >= 1 && clicked.every((n) => Number(n) >= 1), 'interaction filter')
+  // Trigger, outcome and days filters (inventory: previously only rendered, never exercised)
+  await c.page.goto('/internal/evidence?trigger=portal_visit&outcome=selected&days=7')
+  const tf = await c.page.locator('[data-testid="evidence-table"] tbody tr').evaluateAll((rs) => rs.map((r) => [r.querySelector('td')?.textContent ?? '', r.querySelector('td:nth-child(3) .status')?.textContent ?? '']))
+  expect(tf.length >= 1 && tf.every(([w, o]) => w.includes('portal_visit') && o === 'selected'), `trigger + outcome filters: ${JSON.stringify(tf.slice(0, 3))}`)
+  expect(await c.page.locator('[data-testid="filter-trigger"]').inputValue() === 'portal_visit' && await c.page.locator('[data-testid="filter-outcome"]').inputValue() === 'selected' && await c.page.locator('[data-testid="filter-days"]').inputValue() === '7', 'filters show the applied values')
+  await c.page.click('[data-testid="filter-reset"]'); await c.page.waitForURL((u) => u.pathname === '/internal/evidence' && u.search === '')
   await c.ctx.close()
   const z = await as('ezra'); await z.page.goto('/internal/evidence')
   const text = await z.page.locator('main').textContent()
@@ -376,6 +386,17 @@ await t('Responsive: engagement components, the evidence view and the rule previ
       const tight = await s.page.evaluate(() => [...document.querySelectorAll('select')].flatMap((sel) => { const cs = getComputedStyle(sel); const cx = document.createElement('canvas').getContext('2d'); cx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`
         const room = sel.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 20; return [...sel.options].filter((o) => cx.measureText(o.text).width > room).map((o) => o.text) }))
       expect(tight.length === 0, `${tag} ${name}: select options cut off: ${tight.join(' | ')}`)
+      // Design round 2 (run 52850708857): tables no longer crush into one-word columns. The evidence table fits its panel at every
+      // width (cards below 900px); the rule table fits at desktop and as cards on phones (tablet keeps a scrollable table).
+      if (name === 'evidence' || (name === 'rules' && tag !== 'tablet')) {
+        const hidden = await s.page.evaluate((sel) => { const w = document.querySelector(sel)?.closest('.table-wrap'); return w ? w.scrollWidth - w.clientWidth : 0 }, name === 'evidence' ? '[data-testid="evidence-table"]' : '[data-testid="rule-table"]')
+        expect(hidden <= 1, `${tag} ${name}: table fits its panel (${hidden}px hidden)`)
+      }
+      if (name === 'evidence') expect(!/\b1 rules\b/.test(await s.page.locator('main').textContent()), `${tag} evidence: "1 rule", not "1 rules"`)
+      if (name === 'prospect') {
+        const repeated = await s.page.locator('[data-testid="journey-list"] li').evaluateAll((ls) => ls.filter((l) => { const t = l.querySelector('strong')?.textContent?.trim(); const m = l.querySelector('strong + span')?.textContent?.trim() ?? ''; return t && m.startsWith(t) }).length)
+        expect(repeated === 0, `${tag} prospect: ${repeated} journey rows repeat their title in the meta line`)
+      }
       await axe(s.page, `${tag} ${name}`)
       await shot(s.page, `bp-${tag}-${name}`, tag !== 'desktop')
       await s.ctx.close()
@@ -384,8 +405,10 @@ await t('Responsive: engagement components, the evidence view and the rule previ
 })
 
 await t('Console: no page logged an error or an uncaught exception (expected 4xx resource lines counted separately)', async () => {
-  const bad = consoleLog.filter((c) => !EXPECTED_4XX.test(c.text))
-  writeFileSync(`test-results/e2e-m10-${BROWSER}-console.json`, JSON.stringify({ expected4xx: consoleLog.length - bad.length, errors: bad }, null, 2))
+  const aborted = BROWSER === 'webkit' ? consoleLog.filter((c) => WEBKIT_PREFETCH_ABORT.test(c.text)) : []
+  const bad = consoleLog.filter((c) => !EXPECTED_4XX.test(c.text) && !aborted.includes(c))
+  writeFileSync(`test-results/e2e-m10-${BROWSER}-console.json`, JSON.stringify({ expected4xx: consoleLog.length - bad.length - aborted.length, webkitPrefetchAborts: aborted, errors: bad }, null, 2))
+  if (aborted.length) console.log(`       documented WebKit difference: ${aborted.length} cancelled RSC prefetch(es) reported as "access control checks" (listed in the console result file)`)
   expect(bad.length === 0, `${bad.length} console errors: ${bad.slice(0, 4).map((c) => `${c.url} ${c.text}`).join(' | ')}`)
 }, { core: true })
 
