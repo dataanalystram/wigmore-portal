@@ -1,20 +1,19 @@
 import type { CollectionConfig, Field } from 'payload'
-import { z } from 'zod'
+import { safeParse, v, type V } from '../lib/validate'
 import { adminField, hasRole, isAdmin, isEditorOrAdmin, publishedOrStaff, runtimeOrStaff } from '../access/payloadAccess'
 import { ALLOWED_ACTIONS, TRIGGERS } from '../engine/decision'
 
-const conditionSchema: z.ZodType = z.lazy(() => z.union([
-  z.object({ all: z.array(conditionSchema) }).strict(),
-  z.object({ any: z.array(conditionSchema) }).strict(),
-  z.object({ not: conditionSchema }).strict(),
-  z.object({ q: z.string().min(1), op: z.enum(['eq', 'neq', 'in', 'includes', 'answered', 'unknown', 'gt', 'gte', 'lt', 'lte', 'exists']), value: z.unknown().optional() }).strict(),
-  z.object({ ctx: z.string().min(1), op: z.enum(['eq', 'neq', 'in', 'includes', 'gt', 'gte', 'lt', 'lte', 'exists']), value: z.unknown().optional() }).strict(),
+const OPS = ['eq', 'neq', 'in', 'includes', 'answered', 'unknown', 'gt', 'gte', 'lt', 'lte', 'exists'] as const
+const conditionSchema: V<unknown> = v.lazy(() => v.union([
+  v.object({ all: v.array(conditionSchema, { max: 20 }) }), v.object({ any: v.array(conditionSchema, { max: 20 }) }), v.object({ not: conditionSchema }),
+  v.object({ q: v.string({ min: 1, max: 60 }), op: v.enum(OPS), value: v.optional(v.unknown()) }),
+  v.object({ ctx: v.string({ min: 1, max: 40 }), op: v.enum(OPS), value: v.optional(v.unknown()) }),
 ]))
-export const actionSchema = z.object({ type: z.enum(ALLOWED_ACTIONS), label: z.string().max(120).optional(), href: z.string().regex(/^(\/(?!\/)[\w\-/#?=&.]*|\{\{(resumeHref|journeyHref)\}\}[\w\-/#?=&.]*)$/, 'internal path or {{resumeHref}}/{{journeyHref}} only').optional(), contentKey: z.string().optional(), templateKey: z.string().optional() }).strict()
-const jsonValidator = (schema: z.ZodType, optional = true) => (v: unknown) => {
-  if (v === null || v === undefined || v === '') return optional ? true : 'Required'
-  const r = schema.safeParse(v)
-  return r.success ? true : `Invalid: ${r.error.issues[0]?.message ?? 'shape'}`
+export const actionSchema = v.object({ type: v.enum(ALLOWED_ACTIONS), label: v.optional(v.string({ max: 120 })), href: v.optional(v.string({ max: 200, pattern: /^(\/(?!\/)[\w\-/#?=&.]*|\{\{(resumeHref|journeyHref)\}\}[\w\-/#?=&.]*)$/ })), contentKey: v.optional(v.string({ max: 80 })), templateKey: v.optional(v.string({ max: 80 })) })
+const jsonValidator = (schema: V<unknown>, optional = true) => (val: unknown) => {
+  if (val === null || val === undefined || val === '') return optional ? true : 'Required'
+  const r = safeParse(schema, val)
+  return r.success ? true : `Invalid: ${r.issue}`
 }
 export const validators = { condition: jsonValidator(conditionSchema), action: jsonValidator(actionSchema, false), fallback: jsonValidator(actionSchema) }
 

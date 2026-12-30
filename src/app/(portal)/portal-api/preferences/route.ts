@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import { v } from '@/lib/validate'
 import { handler } from '@/portal/api'
 import { setPreferences } from '@/portal/services'
-export const POST = handler(z.object({ serviceEmail: z.boolean() }).strict(), (a, b) => setPreferences(a!, b))
+export const POST = handler(v.object({ serviceEmail: v.boolean() }), (a, b) => setPreferences(a!, b))

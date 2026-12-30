@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import { v } from '@/lib/validate'
 import { handler } from '@/portal/api'
 import { ruleAction } from '@/portal/rulesAdmin'
-export const POST = handler(z.object({ action: z.enum(['save_draft', 'publish', 'disable', 'enable', 'rollback']), priority: z.number().int().min(0).max(1000).optional(), label: z.string().min(2).max(120).optional() }).strict(), async (a, b, p: { ruleId: string }) => { await ruleAction(a!, p.ruleId, b); return { ok: true } }, { limit: { max: 30, windowMs: 60_000 } })
+export const POST = handler(v.object({ action: v.enum(['save_draft', 'publish', 'disable', 'enable', 'rollback'] as const), priority: v.optional(v.number({ int: true, min: 0, max: 1000 })), label: v.optional(v.string({ min: 2, max: 120 })) }), async (a, b, p: { ruleId: string }) => { await ruleAction(a!, p.ruleId, b); return { ok: true } }, { limit: { max: 30, windowMs: 60_000 } })
