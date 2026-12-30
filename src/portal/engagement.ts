@@ -165,7 +165,7 @@ export async function evidence(a: Actor, f: EvidenceFilters) {
     }).filter((r) => !f.event || (f.event === 'impression' ? r.impressions : f.event === 'clicked' ? r.clicks : f.event === 'dismissed' ? r.dismissals : f.event === 'completed' ? r.completions : 0) > 0)
     const deliveries = (await t.query(`SELECT channel, status, template_key, rule_id, rule_version, reason, created_at FROM portal.engagements WHERE created_at > now() - make_interval(days => $1) ORDER BY created_at DESC LIMIT 60`, [days])).rows
     const totals = { decisions: rows.length, impressions: rows.reduce((s, r) => s + r.impressions, 0), clicks: rows.reduce((s, r) => s + r.clicks, 0), dismissals: rows.reduce((s, r) => s + r.dismissals, 0), completions: rows.reduce((s, r) => s + r.completions, 0), deliveries: deliveries.length }
-    const ruleIds = [...new Set(decisions.map((d) => d.rule_id).filter(Boolean))].sort()
+    const ruleIds = (await t.query(`SELECT DISTINCT rule_id FROM portal.decision_logs WHERE rule_id IS NOT NULL AND at > now() - make_interval(days => $1) ORDER BY 1 LIMIT 200`, [days])).rows.map((r) => r.rule_id as string)
     return { rows, deliveries, totals, ruleIds }
   })
 }

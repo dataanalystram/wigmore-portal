@@ -25,7 +25,7 @@ export type Channel = (typeof CHANNELS)[number]
 /**
  * Frequency controls. cap/windowHours: at most `cap` selections per window. perUser: count per person (default: per
  * journey, or per person when there is no journey). cooldownHours: minimum gap after the last selection.
- * maxImpressions: lifetime impressions per person. suppressAfterDismiss: a dismissed engagement is not shown again.
+ * maxImpressions: lifetime impressions per person. suppressAfterDismiss: an engagement the person dismissed or completed is not shown again.
  */
 export type Frequency = { cap: number; windowHours: number; perUser?: boolean; cooldownHours?: number; maxImpressions?: number; suppressAfterDismiss?: boolean }
 /** What a subject has already seen of one rule (decision logs + engagement events), resolved by the caller. */
@@ -85,7 +85,7 @@ export function frequencyBlock(f: Frequency | null | undefined, ruleId: string, 
   const now = (input.now ?? new Date()).getTime()
   const ex = input.exposure?.[ruleId]
   if (ex) {
-    if (f.suppressAfterDismiss && ex.dismissed) return 'suppressed: dismissed by this person'
+    if (f.suppressAfterDismiss && ex.dismissed) return 'suppressed: dismissed or completed by this person'
     if (f.maxImpressions !== undefined && ex.impressions >= f.maxImpressions) return `max impressions ${f.maxImpressions} reached`
     const times = ex.selectedAt.map((s) => Date.parse(s)).filter((t) => !Number.isNaN(t))
     if (f.cooldownHours && times.some((t) => now - t < f.cooldownHours! * 3600_000)) return `cooldown ${f.cooldownHours}h not elapsed`

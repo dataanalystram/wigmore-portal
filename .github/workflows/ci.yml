@@ -52,7 +52,7 @@ jobs:
   test:
     # Pinned: ubuntu-latest moved to 26.04, which Playwright 1.56.1 has no Chromium build for (run 52789674008).
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 70
     services:
       postgres:
         image: postgres:17
@@ -83,7 +83,9 @@ jobs:
       - name: Typecheck
         run: npx tsc --noEmit
       - name: Unit tests
-        run: npx tsx --test scripts/unit-test.ts
+        run: npx tsx --test scripts/unit-test.ts scripts/unit-m10-test.ts
+      - name: Contract tests for the integration boundaries (Keycloak, Axiom decisioning, Neo4j, LangGraph) against fakes
+        run: npx tsx --test scripts/contract-test.ts
       - name: Guard tests (dev persona switcher impossible in production builds, sessions)
         run: npx tsx --test scripts/guard-test.ts
       - name: Migrations apply cleanly and are verified (Payload + portal RLS schema)
@@ -91,7 +93,9 @@ jobs:
       - name: Seed (fictional demo data)
         run: npx tsx src/seed/seed.ts
       - name: Database and integration tests as the non-privileged role portal_app
-        run: npx tsx --test --test-concurrency=1 scripts/db-test.ts
+        run: |
+          npx tsx --test --test-concurrency=1 scripts/db-test.ts
+          npx tsx --test --test-concurrency=1 scripts/db-m10-test.ts
       # Next.js build caches, one per build profile so the production build never reuses dev-persona output.
       - name: Restore Next.js build cache (production profile)
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -137,12 +141,29 @@ jobs:
           for i in $(seq 1 60); do curl -sf -o /dev/null http://localhost:3000/ && break; sleep 2; done
           curl -s http://localhost:3000/sign-in | grep -q 'persona-list' || { echo "::error::e2e server is not the dev-persona build"; tail -n 40 /tmp/next-e2e.log; exit 1; }
           set +e; node scripts/e2e.mjs; RC=$?
+          # M10 suite (Chromium, full) on a fresh seed: personas, engagement, consent, multichannel, evidence, objectives × personas, crawl.
+          npx tsx src/seed/seed.ts > /dev/null; E2E_BROWSER=chromium node scripts/e2e-m10.mjs; RC3=$?
           # Error states: stop the real database container and check the error boundary, then bring it back.
           PG=$(docker ps -q --filter "ancestor=postgres:17"); docker stop "$PG" > /dev/null
           node scripts/e2e-faults.mjs; RC2=$?
           docker start "$PG" > /dev/null; kill $P; pkill -f 'next start' || true; pkill -f 'next-server' || true
-          [ $RC -ne 0 ] || [ $RC2 -ne 0 ] && tail -n 80 /tmp/next-e2e.log
-          [ $RC -eq 0 ] && [ $RC2 -eq 0 ]
+          [ $RC -ne 0 ] || [ $RC2 -ne 0 ] || [ $RC3 -ne 0 ] && tail -n 80 /tmp/next-e2e.log
+          echo "e2e exit $RC, e2e-m10 (chromium) exit $RC3, e2e-faults exit $RC2"
+          [ $RC -eq 0 ] && [ $RC2 -eq 0 ] && [ $RC3 -eq 0 ]
+      - name: Playwright Firefox and WebKit (WebKit on Linux is not Safari)
+        run: npx playwright install --with-deps firefox webkit
+      - name: Cross-browser core suite (Firefox, WebKit) on a fresh seed each
+        run: |
+          PORTAL_DEV_PERSONAS=enabled PORTAL_ENV=ci npx next start -p 3000 > /tmp/next-xb.log 2>&1 & P=$!
+          for i in $(seq 1 60); do curl -sf -o /dev/null http://localhost:3000/ && break; sleep 2; done
+          set +e; RC=0
+          for B in firefox webkit; do
+            npx tsx src/seed/seed.ts > /dev/null
+            E2E_BROWSER=$B E2E_SUITE=core node scripts/e2e-m10.mjs; R=$?; echo "core suite on $B: exit $R"; [ $R -eq 0 ] || RC=1
+          done
+          kill $P; pkill -f 'next start' || true; pkill -f 'next-server' || true
+          [ $RC -eq 0 ] || tail -n 60 /tmp/next-xb.log
+          [ $RC -eq 0 ]
       - name: Upload evidence (screenshots, e2e results; fictional data only)
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (Node 24; v4 ran on the deprecated Node 20)
@@ -153,3 +174,5 @@ jobs:
             screenshots/
             test-results/e2e.json
             test-results/e2e-faults.json
+            test-results/e2e-m10-*.json
+            test-results/interactions.json

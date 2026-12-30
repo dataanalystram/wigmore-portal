@@ -124,8 +124,8 @@ export type ExposureRows = { selected: { rule_id: string; at: string; journey_id
 export async function exposureRows(t: Tx, principal: string, journeyId: string | null): Promise<ExposureRows> {
   const selected = (await t.query(`SELECT rule_id, at, journey_id, actor FROM portal.decision_logs WHERE outcome IN ('selected','fallback') AND rule_id IS NOT NULL
     AND at > now() - interval '400 days' AND (actor = $1 OR ($2::uuid IS NOT NULL AND journey_id = $2)) ORDER BY at DESC LIMIT 2000`, [principal, journeyId])).rows
-  const ev = (await t.query(`SELECT data->>'ruleId' AS rule_id, count(*) FILTER (WHERE event = 'engagement_impression')::int AS impressions, bool_or(event = 'engagement_dismissed') AS dismissed
-    FROM portal.journey_events WHERE actor = $1 AND event IN ('engagement_impression','engagement_dismissed') AND at > now() - interval '400 days' GROUP BY 1`, [principal])).rows
+  const ev = (await t.query(`SELECT data->>'ruleId' AS rule_id, count(*) FILTER (WHERE event = 'engagement_impression')::int AS impressions, bool_or(event IN ('engagement_dismissed','engagement_completed')) AS dismissed
+    FROM portal.journey_events WHERE actor = $1 AND event IN ('engagement_impression','engagement_dismissed','engagement_completed') AND at > now() - interval '400 days' GROUP BY 1`, [principal])).rows
   return { selected: selected.map((r) => ({ ...r, at: new Date(r.at).toISOString() })), byRule: Object.fromEntries(ev.map((r) => [r.rule_id, { impressions: r.impressions, dismissed: !!r.dismissed }])) }
 }
 

@@ -12,6 +12,8 @@ export const metadata = { title: 'Decision evidence' }
 type SP = { rule?: string; trigger?: string; outcome?: string; event?: string; days?: string }
 const OUTCOMES = ['selected', 'fallback', 'default', 'simulated']
 const EVENTS = [['impression', 'Impressions'], ['clicked', 'Interactions'], ['dismissed', 'Dismissals'], ['completed', 'Completions']] as const
+/** Wide enough for its longest option (ch over-estimates lowercase), so no option is cut off in the closed control. */
+const fit = (opts: string[]) => ({ width: `calc(${Math.max(10, ...opts.map((o) => o.length))}ch + 64px)` })
 const clean = (x: string | undefined, max = 80) => (x && /^[a-z0-9_.:-]{1,80}$/i.test(x) ? x.slice(0, max) : undefined)
 
 /**
@@ -36,11 +38,11 @@ export default async function Evidence({ searchParams }: { searchParams: Promise
         <header className="page-head"><p className="eyebrow">Personalisation evidence · your scope only</p><h1>Decision evidence</h1>
           <p className="lead">Every decision with its rule version and reasons, and what happened next: impressions, interactions, dismissals and completions, joined by correlation id. You see only organisations you are assigned to{has(actor, 'experience_admin') ? '; as an administrator, only your own simulations' : ''}.</p></header>
         <form className="panel panel-pad filters" method="get" data-testid="evidence-filters" aria-label="Filter decisions">
-          <label>Rule<select name="rule" defaultValue={f.ruleId ?? ''} className="select" data-testid="filter-rule"><option value="">Any rule</option>{e.ruleIds.map((r) => <option key={r} value={r}>{r}</option>)}</select></label>
-          <label>Trigger<select name="trigger" defaultValue={f.trigger ?? ''} className="select" data-testid="filter-trigger"><option value="">Any trigger</option>{TRIGGERS.map((t) => <option key={t} value={t}>{t}</option>)}</select></label>
-          <label>Outcome<select name="outcome" defaultValue={f.outcome ?? ''} className="select" data-testid="filter-outcome"><option value="">Any outcome</option>{OUTCOMES.map((t) => <option key={t} value={t}>{t}</option>)}</select></label>
-          <label>Engagement<select name="event" defaultValue={f.event ?? ''} className="select" data-testid="filter-event"><option value="">Any</option>{EVENTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
-          <label>Days<select name="days" defaultValue={String(f.days)} className="select" data-testid="filter-days">{[1, 7, 30, 90, 400].map((d) => <option key={d} value={d}>{d}</option>)}</select></label>
+          <label>Rule<select name="rule" defaultValue={f.ruleId ?? ''} className="select" style={fit(['Any rule', ...e.ruleIds])} data-testid="filter-rule"><option value="">Any rule</option>{e.ruleIds.map((r) => <option key={r} value={r}>{r}</option>)}</select></label>
+          <label>Trigger<select name="trigger" defaultValue={f.trigger ?? ''} className="select" style={fit(['Any trigger', ...TRIGGERS])} data-testid="filter-trigger"><option value="">Any trigger</option>{TRIGGERS.map((t) => <option key={t} value={t}>{t}</option>)}</select></label>
+          <label>Outcome<select name="outcome" defaultValue={f.outcome ?? ''} className="select" style={fit(['Any outcome', ...OUTCOMES])} data-testid="filter-outcome"><option value="">Any outcome</option>{OUTCOMES.map((t) => <option key={t} value={t}>{t}</option>)}</select></label>
+          <label>Engagement<select name="event" defaultValue={f.event ?? ''} className="select" style={fit(['Any', ...EVENTS.map(([, l]) => l)])} data-testid="filter-event"><option value="">Any</option>{EVENTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+          <label>Days<select name="days" defaultValue={String(f.days)} className="select" style={fit(['400'])} data-testid="filter-days">{[1, 7, 30, 90, 400].map((d) => <option key={d} value={d}>{d}</option>)}</select></label>
           <div className="row"><button className="btn btn-primary btn-sm" data-testid="filter-apply">Apply</button><Link className="btn btn-ghost btn-sm" href="/internal/evidence" data-testid="filter-reset">Reset</Link></div>
         </form>
         <dl className="evidence-totals" data-testid="evidence-totals">
