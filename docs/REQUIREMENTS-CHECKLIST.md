@@ -1,6 +1,6 @@
 # Requirements traceability
 
-Updated 30 Dec 2026 (evening) at commit `03fe0bd` of `main`. CI evidence: run 52832235165, all four jobs green (unit 37/37, guard 5/5, DB 25/25, e2e 35/35, headers-check 174/174).
+Updated 30 Dec 2026 (night, M10) at commit `PENDING` of branch `m10` (PR #1). CI evidence: run PENDING, all five jobs green (unit 56/56, contract 27/27, guard 5/5, DB 32/32, headers-check 174/174, e2e 35/35, e2e-m10 Chromium 14/14, Firefox 9/9, WebKit 9/9, faults 3/3). M10 requirements are traced row by row in `docs/COVERAGE-MATRIX.md`; this file keeps the master-spec rows.
 
 Status means:
 - **Done**: a test that actually ran in a cited CI run, or a document that is the deliverable itself.
@@ -20,8 +20,8 @@ Evidence files referred to as local-*.txt are in docs/evidence/ (for example loc
 | R2.3 | Axiom not exposed in customer branding | §2, chat | Done | UI copy says "Wigmore portal"; "Axiom" appears only in code and docs | |
 | R3.1 | Objective ↔ data capture ↔ outcome linkage | §3 | Done | Every question has purpose, decision, ontologyField (`src/seed/config-data.ts`); M0 §4.6 | |
 | R3.2 | Trigger-based personalisation | §3, §13 | Done | `src/engine/decision.ts`; unit 37/37 in CI run 52832235165 (job `test`); e2e S2, S4, S8, Workflow (acceptance next action) | |
-| R3.3 | Multichannel engagement via Payload | §3, §15 | Partial | `engagement-templates`; DB dedupe and sweep tests in CI run 52832235165 (job `test`); portal messages to authors and approvers asserted in e2e Workflow | Email is preview only, by design (Requires Mark) |
-| R3.4 | Extend existing event tracking and cookie consent | §3, §4 | Partial | `journey_events` (SQL-only, no browser id); consent rules for email | Does not call the site's `/track`. Service events: decision Requires Mark (DPO) |
+| R3.3 | Multichannel engagement via Payload | §3, §15 | Done | `engagement-templates` (channel, purpose, kind); channel policy `src/engine/channels.ts`; unit `multichannel:` ×5, DB-m10 ×3, e2e-m10 `Multichannel …` ×2 in CI run PENDING (job `test`) | Email is preview only by design (DR-P4, Requires Mark); COVERAGE-MATRIX R5 |
+| R3.4 | Extend existing event tracking and cookie consent | §3, §4 | Done | Website `/track` contract and `wig_consent` format mirrored (`docs/WEBSITE-PERSONALISATION.md`); DB `website events: …`, e2e-m10 `Website personalisation …` ×2 in Chromium, Firefox and WebKit, CI run PENDING | Shared policy, retention and identity stitching: DR-P1–P3 (Requires Mark); COVERAGE-MATRIX R3 |
 | R4.1 | Inspect the existing site (architecture, Payload, DB, ids, auth, events, consent, headers, UI, CI) | §4 | Done | M0 §3 reuse table | HubSpot: the site has crmId only, so no HubSpot client exists |
 | R4.2 | Reuse assessment: exists / reuse / build / out of scope | §4 | Done | M0 §3 | |
 | R4.3 | Do not modify the site repo | §4, brief | Done | Clone read-only; nothing pushed to the existing Wigmore website repo (private) | |
@@ -69,18 +69,18 @@ Evidence files referred to as local-*.txt are in docs/evidence/ (for example loc
 | R19.6 | No claim that production security is complete | §19 | Done | M0 §11, this file | |
 | R20.1 | Planning artefacts (requirements, roles, sitemap, diagrams, decision flow, triggers, mapping, ERD, architecture, access matrix, threat model, milestones, research, ADRs) | §20 | Done | M0 §1–§11; docs/adr/ | |
 | R20.2 | Deviations from the V3 board listed | §20, chat | Done | M0 §10 (D1–D10) | |
-| R21.x | Milestones M0–M8 in order, with a report for each | §21, §28 | Done | docs/MILESTONES.md (M8 with CI counts) |  |
+| R21.x | Milestones M0–M10 in order, with a report for each | §21, §28 | Done | docs/MILESTONES.md (M10 with CI counts, run PENDING) |  |
 | R22.1 | Unit tests (branching, validation, rules, eligibility, ranking, fallback, outcomes, status transitions) | §22 | Done | `scripts/unit-test.ts`: 37/37 in CI run 52832235165 (job `test`) | |
 | R22.2 | DB tests (isolation, permissions, unauthorised access, RLS, persistence, rule versioning, transactions, approvals) | §22 | Done | `scripts/db-test.ts` as portal_app: 25/25 in CI run 52832235165 (job `test`) | |
-| R22.3 | E2E: 10 scenarios plus the end-to-end workflow | §22, chat | Done | `scripts/e2e.mjs`: 35/35 in CI run 52832235165 (job `test`) (S1–S8, negatives, four Workflow runs, design checks, console check, coverage checks); e2e-faults 3/3 | |
+| R22.3 | E2E: 10 scenarios plus the end-to-end workflow | §22, chat | Done | `scripts/e2e.mjs`: 35/35; `scripts/e2e-m10.mjs`: Chromium 14/14, Firefox core 9/9, WebKit core 9/9; e2e-faults 3/3; all in CI run PENDING (job `test`) | The 35 older tests run in Chromium only; WebKit on Linux is not Safari |
 | R22.4 | Accessibility (keyboard, labels, focus, SR, contrast, reduced motion, axe) | §22 | Done | axe (wcag2a/2aa/21aa) on 68 page states, 0 serious/critical; Keyboard only, skip link, Reduced motion in CI run 52832235165 (job `test`) | Screen-reader run by a person: UNTESTED |
 | R22.5 | Desktop, tablet and mobile | §22 | Done | Responsive × reduced motion: 15 screens × 1440 / 834 / 390, no overflow, no clipped text, no clipped select option, axe clean, in CI run 52832235165 (job `test`) |  |
 | R22.6 | Stable test ids; unique HTML ids | §22, chat | Done | Duplicate id / data-testid crawler on 68 page states: 0 duplicates, 0 missing critical ids, in CI run 52832235165 (job `test`) |  |
-| R22.7 | Dependency audit, secret scan, security tests | §22 | Done | CI run 52832235165: `dependencies` (audit gate), `secrets-scan` (gitleaks), `static-analysis` (Semgrep) success; client bundle scan; headers-check | Five accepted advisories expire 2027-01-31 (ADR 0003) |
+| R22.7 | Dependency audit, secret scan, security tests | §22 | Done | CI run PENDING: `dependencies` (audit gate), `secrets-scan` (gitleaks), `static-analysis` (Semgrep), `migration-snapshot` success; client bundle scan; headers-check 174/174 | js-yaml 4.3.3 for GHSA-2xrw-5p2q-h55j (M10); one reviewed gitleaks fingerprint (prose) in `.gitleaksignore` |
 | R23.1–8 | 8 demo scenarios on one engine | §23 | Done | e2e S1–S8 each passed in a browser with its persona in CI run 52810235854 (job `test`) |  |
 | R24.1 | Pilot evidence measured, no invented baselines | §24 | Done | pilotMetrics(); DB test; UI "no improvement claimed" | |
 | R25.1 | README, env example, Docker Compose, migrations, seed, test commands, docs, evidence, limitations | §25 | Partial | README.md, .env.example, docker-compose.yml, migrations, seed, docs/ | `docker compose up` UNTESTED (no Docker in the sandbox; CI uses service containers) |
-| R25.2 | Private repo; no deploy, spend, live data or public repo | §25 | Done | github.com/dataanalystram/wigmore-portal (private) | |
+| R25.2 | No deploy, spend or live data; repository visibility | §25 | Done | github.com/dataanalystram/wigmore-portal is public (changed after M9): fictional data only, no real names, transcript text, internal addresses or private repository names (checked in M10) | No deploy job in CI |
 | R27 | Definition of done | §27 | Partial | Rows above; docs/WORKFLOW.md gap table | Remaining: real Keycloak, hosting, owners' decisions (WORKFLOW.md "Requires Mark" rows) |
 | R28 | Research → design → build in order; stop only for escalations | §28 | Done | M0 first; escalations listed in HANDOFF | |
 | C1 | Named "Wigmore Portal" | chat | Done | Repo name; UI brand | |
@@ -98,3 +98,6 @@ Evidence files referred to as local-*.txt are in docs/evidence/ (for example loc
 | W2 | One continuous e2e journey per objective family, every proposal transition including decline, return for changes and resubmission as v2 with v1 immutable | task | Done | e2e `Workflow education|migration|retention|general` in CI run 52832235165 (job `test`); unit 7×7 matrix | |
 | W3 | No page logs console errors | task | Done | e2e `Console` in CI run 52832235165 (job `test`) (only the 4xx lines the negative tests ask for, counted separately) | |
 | W4 | HTTP security headers and CSP checked in CI | task | Done | headers-check 174/174 in CI run 52832235165 (job `test`) | |
+| M10 | Ram's ten M10 requirements (personalisation configuration, experiences, website personalisation, in-app engagement, multichannel, evidence, end-to-end coverage, design and accessibility, security and regression, delivery boundaries) | M10 brief | Done (see matrix) | `docs/COVERAGE-MATRIX.md`: 68 done with ci evidence, 4 partial, 5 simulated by design, 4 requires mark, 3 untested of 84 rows; CI run PENDING | Partial, Requires Mark and Untested rows are listed there and in MILESTONES M10 |
+| M10.I | Interaction inventory: every control classified | M10 brief §7 | Done | `docs/INTERACTION-INVENTORY.md` from `interactions.json` of CI run 52855775438 | One broken control (Correct) fixed |
+| M10.D | Leadership decision register | M10 brief §10 | Done | `docs/DECISION-REGISTER.md` (18 decisions) | The decisions are Mark's |

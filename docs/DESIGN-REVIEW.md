@@ -92,7 +92,45 @@ changed (rounds used up), recorded for the next pass:
   actions column would line them up.
 - History rail: a long "approver · requested changes vN" line pushes the time onto its own line.
 
+## M10 (30 Dec 2026 night): engagement components, evidence view, persona experiences, rule preview
+
+Screens: `screenshots/m10/<browser>/` from the e2e-m10 run (persona overviews ×6, toggletip, checklist, banner,
+notification and card, in-app notice, consultant notice, website consent before/after, rule preview with reasons,
+evidence view, and `bp-{desktop,tablet,mobile}-{prospect,approver,evidence,rules}`). Each fix below is asserted by
+e2e-m10 `Responsive …` where it can be measured.
+
+### Round 1 (screenshots of run 52848550220, fixed in b7166ce)
+| Screen | Finding | Fix |
+|---|---|---|
+| Evidence filters at desktop | "Any outcome" clipped in the closed select | Selects sized to their longest option |
+| Engagement notifications / emails | Notification and email rules showed a placement they do not use | Placement applies to in-page slots only |
+| Rule preview | Selected result did not name the rule | Rule name as the heading, id and version under it |
+| Evidence outcome | Outcome read as a delivery status | Outcome chips in their own tones (selected, fallback, simulated) |
+| Evidence table | Unbounded list | Latest 50 rows, with a note to narrow the filters |
+| Workspace | "New objective" shown to roles that cannot author; duplicate first-step CTA | Only for authors; one first-step CTA |
+
+### Round 2 (screenshots of run 52850708857, fixed in 41d0b85 and checked again on run 52853576986)
+| Screen | Finding | Fix | Asserted by |
+|---|---|---|---|
+| Evidence table, tablet and phone | Eight columns crushed into one-word lines; rule ids broken mid-word; "Completed" cut off at 834 px | Below 900 px each decision is a card: when/trigger and rule/version side by side, outcome and reasons, journey, then four counters, each with its own mono label; the header row stays in the accessibility tree | `table fits its panel` at 1440 / 834 / 390 |
+| Rule console, phone | Status and actions were off-screen inside the scroller | Below 720 px each rule is a card: name and id, then priority, published and status with labels, then actions | `table fits its panel` at 1440 and 390 |
+| Rule console, desktop | One-action rows right-aligned "Disable" while two-action rows started further left (open item from pass 5) | Actions left-aligned in their column | screenshots |
+| Evidence filters | Selects 44 px with body-size text next to 32 px Apply/Reset buttons | Filter controls and actions share a 40 px baseline; option text at table size | screenshots |
+| Evidence reasons | "Why (1 rules considered)" | Singular and plural | `"1 rule", not "1 rules"` |
+| Prospect overview | Every journey row repeated its title in the meta line ("Lower cost to serve · Lower cost to serve · …"); every row tagged Focus | The objective label shows only when the customer's own wording differs; Focus shows only when some rows are not in a focus stage (the ordering note still explains the order) | `journey rows repeat their title` check |
+| Consultant pilot metrics | "1440.0 min" | Durations in min, h or d | screenshots |
+| AE overview | A side card only said "Full catalogue in the main column" | Removed; the catalogue module itself carries the content rule | e2e S5 (`content-card` rule) |
+
+Checked and kept: the toggletip popover overlaps the empty state below it (it is a transient, dismissable layer with
+focus management); the phone navigation scrolls horizontally like the journey tabs; the AE overview still offers three
+routes to an objective (next step, suggested card, empty state). Open for the next pass:
+- AE overview: three routes to the same first step; the empty state could defer to the next-step card.
+- Evidence filters wrap to a second row at 1440 because the rule select is sized to the longest rule id.
+- Rule cards on phones: the first ghost action sits 10 px in from the labels above it.
+
 ## Screens the screenshot run will capture (`screenshots/preview/`, 1440px unless noted)
 `01-landing-objective-first`, `02-discovery-runner`, `03-workspace-overview`, `04-app-shell-navigation`, `05-toast-submitted-for-review`, `06-discovery-inline-validation-error`, `07-recommendation`, `08-proposal-in-review`, `09-not-available-cross-org`, `10-delivery-outcomes`, `11-approval-queue`, `12-rule-console-simulation`, and `bp-{desktop,tablet,mobile}-{landing,workspace,journey}`.
 
 Pass 5 adds `16-proposal-returned-for-changes`, `17-proposal-declined`, `18-delivery-beyond-target`, `19-landing-hero-preview`, `20-journey-tabs-mobile-hint` (390px) and `21-rule-console`. The current set in `docs/screenshots/` is the evidence artifact of run 52832235165 (68 PNGs).
+
+M10 adds `docs/screenshots/m10/` (Chromium set, 1200 px, 8-bit) and `docs/screenshots/m10/{firefox,webkit}/` samples, from the evidence artifact of run 52855775438.
