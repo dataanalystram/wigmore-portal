@@ -302,7 +302,8 @@ await t('Access matrix: anonymous visitor on every route', async () => {
   for (const p of ['/', '/sign-in', '/explore/improve-education']) { const r = await page.goto(p); expect(r.status() === 200, `${p} → ${r.status()}`) }
   const j = await jid('Contoso Analytics', 'improve-education')
   for (const p of ['/workspace', '/workspace/messages', '/workspace/account', '/internal', '/internal/approvals', '/internal/rules', `/workspace/journeys/${j}`, `/workspace/journeys/${j}/discover`]) {
-    await page.goto(p); expect(pathOf(page) === '/sign-in', `${p} anonymous → ${page.url()}`)
+    await page.goto(p); await page.waitForURL((u) => u.pathname === '/sign-in', { timeout: 10000 }).catch(() => {}) // redirect may be streamed (loading boundary)
+    expect(pathOf(page) === '/sign-in', `${p} anonymous → ${page.url()}`)
     expect(new URL(page.url()).searchParams.get('next') === p, `${p}: next param preserved`)
   }
   const nf = await page.goto('/explore/no-such-objective'); expect(nf.status() === 404, `unknown objective → ${nf.status()}`)
@@ -323,6 +324,7 @@ await t('Access matrix: every persona on every internal and workspace route', as
       const r = await s.page.goto(p); expect(r.status() < 400, `${who} ${p} → ${r.status()}`)
       let want = expectPath[p]?.[who] ?? p
       if (want === '/workspace' && who === 'ezra') want = '/internal/rules' // /workspace itself sends the admin to rules
+      await s.page.waitForURL((u) => u.pathname === want, { timeout: 10000 }).catch(() => {})
       expect(pathOf(s.page) === want, `${who} ${p} → ${pathOf(s.page)} (want ${want})`)
       expect(await s.page.locator('[data-testid="who"]').count() === 1, `${who} ${p}: signed-in identity shown`)
     }
@@ -483,7 +485,8 @@ await t('Account: service-email preference toggles and persists; sign-out ends t
   await s.page.reload(); expect(await s.page.isChecked('[data-testid="pref-service-email"]') === before, 'preference restored')
   await s.page.click('[data-testid="sign-out"]'); await s.page.waitForURL((u) => u.pathname === '/')
   await s.page.waitForSelector('[data-testid="sign-in-link"]')
-  await s.page.goto('/workspace'); expect(pathOf(s.page) === '/sign-in', 'workspace after sign-out → sign-in')
+  await s.page.goto('/workspace'); await s.page.waitForURL((u) => u.pathname === '/sign-in', { timeout: 10000 }).catch(() => {})
+  expect(pathOf(s.page) === '/sign-in', 'workspace after sign-out → sign-in')
   await s.ctx.close()
 })
 await t('Rule console: disable → Disabled and rule stops selecting; enable restores; drafts toggle changes the simulation', async () => {
