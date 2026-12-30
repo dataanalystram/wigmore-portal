@@ -4,7 +4,6 @@ import { postgresAdapter } from '@payloadcms/db-postgres'
 import { buildConfig, defaultLoggerOptions } from 'payload'
 import { ContentVariants, EngagementTemplates, Objectives, Packages, Pathways, PersonalizationRules, QuestionSets, Users } from './collections/config'
 import { redactLogArgs } from './lib/logRedact'
-import { migrations } from './migrations'
 
 const dirname = path.dirname(fileURLToPath(import.meta.url))
 const secret = process.env.PAYLOAD_SECRET
@@ -15,7 +14,7 @@ export default buildConfig({
   collections: [Objectives, QuestionSets, Pathways, PersonalizationRules, ContentVariants, EngagementTemplates, Packages, Users],
   secret: secret ?? 'dev-only-not-a-secret-change-me-0000000000',
   typescript: { outputFile: path.resolve(dirname, 'payload-types.ts') },
-  db: postgresAdapter({ pool: { connectionString: process.env.DATABASE_URI }, push: false, prodMigrations: migrations }),
+  db: postgresAdapter({ pool: { connectionString: process.env.DATABASE_URI }, push: false }),
   graphQL: { disable: true },
   telemetry: false,
   logger: { options: { hooks: { logMethod: redactLogArgs } }, destination: defaultLoggerOptions },
