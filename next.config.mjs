@@ -30,6 +30,8 @@ const nextConfig = {
   env: { PORTAL_DEV_PERSONAS: devPersonas, PORTAL_ENV: process.env.PORTAL_ENV ?? 'local' },
   typescript: { ignoreBuildErrors: false },
   poweredByHeader: false,
+  // Memory-constrained sandboxes only (docs/adr/0004): one build worker and webpack memory optimisations.
+  ...(process.env.LOW_MEM_BUILD === '1' ? { experimental: { cpus: 1, workerThreads: false, webpackMemoryOptimizations: true } } : {}),
   images: { unoptimized: true }, // no next/image optimiser: avoids the Dec 2026 image DoS advisories (docs/adr/0003)
   async headers() {
     return [
