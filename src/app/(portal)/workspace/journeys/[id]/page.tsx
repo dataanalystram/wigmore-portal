@@ -1,5 +1,8 @@
 import Link from 'next/link'
+import { cookies } from 'next/headers'
 import { notFound, redirect } from 'next/navigation'
+import { Engagement, Notice } from '@/components/Engagement'
+import { CONSENT_COOKIE, performanceGranted } from '@/lib/consent'
 import { getActor } from '@/auth/actor'
 import { ActionButton, ScrollTabs } from '@/components/client'
 import { OutcomeForm, ProposalEditor, ReviewForm } from '@/components/ProposalEditor'
@@ -18,7 +21,7 @@ export default async function JourneyPage({ params, searchParams }: { params: Pr
   const [{ id }, sp] = await Promise.all([params, searchParams])
   const actor = await getActor()
   if (!actor) redirect(`/sign-in?next=/workspace/journeys/${id}`)
-  const d = await loadJourney(actor, id)
+  const d = await loadJourney(actor, id, { engagement: true, consentPerformance: performanceGranted((await cookies()).get(CONSENT_COOKIE)?.value) })
   if (!d) notFound()
   const tab = TABS.some(([k]) => k === sp.tab) ? sp.tab! : 'summary'
   const j = d.journey
@@ -28,6 +31,7 @@ export default async function JourneyPage({ params, searchParams }: { params: Pr
   const author = canAuthorProposal(actor) && actor.orgIds.includes(j.org_id)
   const stageIdx = STAGES.indexOf(j.stage as (typeof STAGES)[number])
   const canDraft = author && !!d.roadmap && (!prop || ['rejected', 'withdrawn'].includes(prop.status))
+  const canAskHelp = has(actor, 'customer', 'prospect') && actor.orgIds.includes(j.org_id) && j.status === 'active'
   const lastReview = prop?.approvals?.[0] as { decision: string; comment: string | null; approver_name: string | null; version: number } | undefined
   return (
     <Shell actor={actor}>
@@ -41,6 +45,11 @@ export default async function JourneyPage({ params, searchParams }: { params: Pr
             {STAGES.map((s, i) => <li key={s} data-state={i < stageIdx ? 'done' : i === stageIdx ? 'current' : 'next'} aria-current={s === j.stage ? 'step' : undefined} data-testid={s === j.stage ? 'journey-stage' : undefined}>{stageLabel(s)}{s === j.stage && <span className="sr-only"> (current stage)</span>}</li>)}
           </ol>
         </header>
+        {(d.notices.length > 0 || d.engagements.length > 0 || canAskHelp) && <div className="stack-sm journey-engage">
+          {d.notices.map((n) => <Notice key={n.id} id={n.id} subject={n.subject} body={n.body} ruleId={n.rule_id} />)}
+          {d.engagements.map((e) => <Engagement key={e.correlationId} e={e} />)}
+          {canAskHelp && <div className="row help-row"><ActionButton url={`/portal-api/journeys/${id}/help`} body={{}} className="btn btn-secondary btn-sm" testId="request-help" done="Help requested. Your consultant has been told where one is assigned.">Ask a consultant for help</ActionButton><span className="xs dim">Goes to the consultant delegated to your organisation; an email copy only if service email is on.</span></div>}
+        </div>}
         <ScrollTabs label="Journey sections">
           {TABS.map(([k, label]) => <Link key={k} href={`/workspace/journeys/${id}?tab=${k}`} aria-current={tab === k ? 'page' : undefined} data-testid={`tab-${k}`} scroll={false}>{label}{k === 'summary' && d.summary.missing.length > 0 && <span className="count">{d.summary.missing.length} open</span>}</Link>)}
         </ScrollTabs>

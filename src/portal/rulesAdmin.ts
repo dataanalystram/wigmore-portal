@@ -3,7 +3,7 @@
  * Writes go through Payload's Local API with overrideAccess:false and an experience_admin identity, so Payload's own
  * access rules and the ruleVersion hook still apply. Simulations use synthetic context only (no customer data).
  */
-import { decide, TRIGGERS, type Trigger } from '../engine/decision'
+import { decide, placementOf, TRIGGERS, type Exposure, type Placement, type Trigger } from '../engine/decision'
 import { payload, toRule } from './config'
 import type { Actor } from './types'
 import { has } from './types'
@@ -22,14 +22,20 @@ export async function listRules(a: Actor) {
   return r.docs.map((d: any) => ({ id: d.id, draft: toRule(d), published: pub.has(d.ruleId) && (pub.get(d.ruleId) as any)._status === 'published' ? toRule(pub.get(d.ruleId)) : null, hasUnpublished: d._status === 'draft', updatedAt: d.updatedAt }))
 }
 
-export async function simulate(a: Actor, input: { trigger: Trigger; ctx: Record<string, unknown>; answers: Record<string, { state: 'answered' | 'unknown' | 'not_applicable'; value: unknown }>; includeDrafts: boolean }) {
+/**
+ * Preview: evaluate published (or draft) rules against SYNTHETIC context. Optional placement narrows to one slot, as at
+ * runtime; optional exposure simulates frequency history (impressions, dismissals, earlier selections). The answer lists
+ * every rule with condition-by-condition checks, so an administrator sees why each rule matched or did not.
+ */
+export async function simulate(a: Actor, input: { trigger: Trigger; ctx: Record<string, unknown>; answers: Record<string, { state: 'answered' | 'unknown' | 'not_applicable'; value: unknown }>; includeDrafts: boolean; placement?: Placement; exposure?: Record<string, Exposure> }) {
   requireAdmin(a)
   if (!TRIGGERS.includes(input.trigger)) throw new HttpError(422, 'Unknown trigger.')
   const rows = await listRules(a)
-  const rules = rows.map((r) => (input.includeDrafts ? r.draft : r.published)).filter(Boolean) as ReturnType<typeof toRule>[]
-  const d = decide({ trigger: input.trigger, authorized: true, ctx: input.ctx as never, answers: input.answers as never, rules, includeDrafts: input.includeDrafts })
-  await repo.tx(a, (t) => repo.logDecision(t, a, null, null, { trigger: input.trigger, rule_id: d?.rule?.ruleId ?? null, rule_version: d?.rule?.version ?? null, outcome: 'simulated', action: d?.action ?? null, reason: { reason: d?.reason, synthetic: true, includeDrafts: input.includeDrafts, evaluated: d?.evaluated } }))
-  return d
+  let rules = rows.map((r) => (input.includeDrafts ? r.draft : r.published)).filter(Boolean) as ReturnType<typeof toRule>[]
+  if (input.placement) rules = rules.filter((r) => placementOf(r) === input.placement)
+  const d = decide({ trigger: input.trigger, authorized: true, ctx: input.ctx as never, answers: input.answers as never, rules, includeDrafts: input.includeDrafts, exposure: input.exposure })
+  const correlationId = await repo.tx(a, (t) => repo.logDecision(t, a, null, null, { trigger: input.trigger, rule_id: d?.rule?.ruleId ?? null, rule_version: d?.rule?.version ?? null, outcome: 'simulated', action: d?.action ?? null, reason: { reason: d?.reason, synthetic: true, includeDrafts: input.includeDrafts, placement: input.placement ?? null, evaluated: d?.evaluated } }))
+  return d ? { ...d, correlationId, placement: input.placement ?? null } : null
 }
 
 export async function ruleAction(a: Actor, ruleId: string, input: { action: 'save_draft' | 'publish' | 'disable' | 'enable' | 'rollback'; priority?: number; label?: string }) {

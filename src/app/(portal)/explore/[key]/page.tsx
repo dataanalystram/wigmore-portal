@@ -2,6 +2,7 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { getActor } from '@/auth/actor'
 import { StartButton } from '@/components/AskBox'
+import { Track } from '@/components/Engagement'
 import { Shell } from '@/components/Shell'
 import { objective, pathways, questionSet } from '@/portal/config'
 import { visibleQuestions } from '@/engine/discovery'
@@ -18,6 +19,7 @@ export default async function Explore({ params }: { params: Promise<{ key: strin
   const routes = pws.filter((p) => p.objectiveKeys.includes(obj.key))
   return (
     <Shell actor={actor}>
+      {actor && <Track event="page_view" assetKey={`objective_${obj.key}`} />}
       <div className="container page">
         <header className="page-head">
           <p className="eyebrow"><Link href="/#objectives">Starting points</Link> / {obj.title}</p>

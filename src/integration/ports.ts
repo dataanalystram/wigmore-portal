@@ -25,3 +25,11 @@ export type AxiomPorts = {
   classifier: ObjectiveClassifier; context: BusinessContextResolver; ontology: OntologyEvaluator; recommender: RecommendationGenerator
   workflowSelector: WorkflowSelector; executor: WorkflowExecutor; workflowStatus: WorkflowStatusReader; evidence: OutcomeEvidenceSink
 }
+
+// ---- M10: the remaining boundaries as explicit ports (requirement 10). Real adapters are not built (Requires Mark);
+// contract tests (scripts/contract-test.ts) run the same contract against the local adapter and against fakes.
+import type { Decision, DecisionInput } from '../engine/decision'
+/** Axiom decisioning: may replace the local engine. Contract: unauthorised → null; only allowed actions; only given rules. */
+export interface DecisioningService { decide(input: DecisionInput): Promise<{ source: Source; decision: Decision | null }> }
+/** Keycloak: verifies tokens and returns the subject and portal roles. Organisation access never comes from here. */
+export interface IdentityProvider { identity(tokens: { id_token: string; access_token: string }, nonce?: string): Promise<{ sub: string; roles: string[] }> }

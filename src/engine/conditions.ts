@@ -40,3 +40,23 @@ export const specificity = (c: Condition | null | undefined): number => {
   if ('not' in c) return specificity(c.not)
   return 1
 }
+
+/** One explained gate or leaf condition: what was tested, whether it passed, and the value it saw. */
+export type Check = { test: string; pass: boolean; actual?: unknown }
+const show = (x: unknown) => (x === undefined ? 'missing' : JSON.stringify(x))
+/**
+ * Condition-by-condition explanation (M10 rule preview): one Check per leaf, in order, with the value it saw, prefixed
+ * by its group ("all of", "any of", "not"). Uses evaluate() for each leaf, so the explanation can never disagree with the decision.
+ */
+export function explain(c: Condition | null | undefined, answers: Answers, ctx: Ctx = {}, prefix = ''): Check[] {
+  if (!c) return [{ test: `${prefix}no conditions (always matches)`, pass: true }]
+  if ('all' in c) return (Array.isArray(c.all) ? c.all : []).flatMap((x) => explain(x, answers, ctx, `${prefix}all of › `))
+  if ('any' in c) return (Array.isArray(c.any) ? c.any : []).flatMap((x) => explain(x, answers, ctx, `${prefix}any of › `))
+  if ('not' in c) return explain(c.not, answers, ctx, `${prefix}not › `).map((k) => ({ ...k, pass: !k.pass }))
+  if ('q' in c) {
+    const a = answers[c.q]
+    return [{ test: `${prefix}answer ${c.q} ${c.op}${c.value === undefined ? '' : ` ${show(c.value)}`}`, pass: evaluate(c, answers, ctx), actual: a ? (a.state === 'answered' ? a.value : a.state) : 'not answered' }]
+  }
+  if ('ctx' in c) return [{ test: `${prefix}context ${c.ctx} ${c.op}${c.value === undefined ? '' : ` ${show(c.value)}`}`, pass: evaluate(c, answers, ctx), actual: ctx[c.ctx] === undefined ? 'missing' : ctx[c.ctx] }]
+  return [{ test: `${prefix}malformed condition (fails closed)`, pass: false }]
+}

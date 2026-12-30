@@ -15,6 +15,7 @@ export function navFor(a: Actor | null): { href: string; label: string; testId: 
   if (has(a, 'consultant', 'gainsight_ae')) n.push({ href: '/internal', label: 'Customers', testId: 'nav-customers' })
   if (has(a, 'approver')) n.push({ href: '/internal/approvals', label: 'Approvals', testId: 'nav-approvals' })
   if (has(a, 'experience_admin')) n.push({ href: '/internal/rules', label: 'Rules', testId: 'nav-rules' }, { href: '/admin', label: 'Configuration', testId: 'nav-admin' })
+  if (has(a, 'consultant', 'approver', 'gainsight_ae', 'experience_admin')) n.push({ href: '/internal/evidence', label: 'Evidence', testId: 'nav-evidence' })
   if (!has(a, 'experience_admin')) n.push({ href: '/workspace/messages', label: 'Messages', testId: 'nav-messages' })
   n.push({ href: '/#objectives', label: 'Objectives', testId: 'nav-objectives' }, { href: '/workspace/account', label: 'Account', testId: 'nav-account' })
   return n

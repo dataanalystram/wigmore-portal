@@ -3,11 +3,13 @@
  *   1 authorize (actor + RLS-scoped transaction)  2 resolve context  3-5 decide (pure engine)  6 deliver  7 log.
  * Every write for one action happens in ONE transaction (transactional consistency).
  */
-import { decide, type Action, type Decision, type Rule, type Trigger } from '../engine/decision'
+import { decide, placementOf, type Action, type Decision, type Exposure, type Placement, type Rule, type Trigger } from '../engine/decision'
 import { progress, step, summarize, validateAnswer, visibleQuestions } from '../engine/discovery'
 import { buildRoadmap, type Pathway } from '../engine/recommend'
 import { fingerprint, NEEDS_COMMENT, priceDraft, transition, type Capability, type ProposalStatus } from '../engine/commercial'
 import { isDelayed } from '../engine/outcomes'
+import { emphasise, experienceFor } from '../engine/experience'
+import { inAppNotices, selectEngagements } from './engagement'
 import type { Answers, AnswerState, Ctx, QuestionSet } from '../engine/types'
 import { localPorts } from '../integration/local'
 import * as cfg from './config'
@@ -32,24 +34,38 @@ export function renderAction(a: Action, j?: { id: string } | null, refs: { delay
   return { ...a, href }
 }
 
-type Slot = 'next_action' | 'content'
-const SLOT_TYPES: Record<Slot, string[]> = { next_action: ['show_next_action', 'show_corrective_action'], content: ['show_content', 'show_evidence'] }
+type Slot = Placement
 
+/** Exposure per rule for frequency controls: per person when the rule says so, else per journey (or person without one). */
+export async function exposureFor(t: Tx, a: Actor, journeyId: string | null, rules: Rule[]): Promise<Record<string, Exposure>> {
+  if (!rules.some((r) => r.frequency)) return {}
+  const rows = await repo.exposureRows(t, a.principalId, journeyId)
+  const out: Record<string, Exposure> = {}
+  for (const r of rules) {
+    if (!r.frequency) continue
+    const perUser = r.frequency.perUser || !journeyId
+    const sel = rows.selected.filter((x) => x.rule_id === r.ruleId && (perUser ? x.actor === a.principalId : x.journey_id === journeyId))
+    out[r.ruleId] = { selectedAt: sel.map((x) => x.at), impressions: rows.byRule[r.ruleId]?.impressions ?? 0, dismissed: rows.byRule[r.ruleId]?.dismissed ?? false }
+  }
+  return out
+}
+
+export type LoggedDecision = Decision & { correlationId: string | null }
 /** Decide + log. Rules are filtered to the placement (slot), like PX/Pendo placements; the engine never sees data. */
-export async function runDecision(t: Tx, a: Actor, trigger: Trigger, o: { journey?: repo.Journey | null; answers?: Answers; ctx?: Ctx; slot?: Slot; rules?: Rule[]; refs?: { delayed?: string | null; approved?: string | null } }): Promise<Decision | null> {
+export async function runDecision(t: Tx, a: Actor, trigger: Trigger, o: { journey?: repo.Journey | null; answers?: Answers; ctx?: Ctx; slot?: Slot; rules?: Rule[]; refs?: { delayed?: string | null; approved?: string | null } }): Promise<LoggedDecision | null> {
   let rules = o.rules ?? (await cfg.rules())
-  if (o.slot) rules = rules.filter((r) => SLOT_TYPES[o.slot!].includes(r.action.type))
-  const history = await repo.ruleHistory(t, o.journey?.id ?? null, a.principalId)
-  const d = decide({ trigger, authorized: true, ctx: { roles: a.roles, stage: o.journey?.stage, orgKind: o.journey?.org_kind, ...o.ctx }, answers: o.answers, rules, history })
+  if (o.slot) rules = rules.filter((r) => placementOf(r) === o.slot)
+  const exposure = await exposureFor(t, a, o.journey?.id ?? null, rules)
+  const d = decide({ trigger, authorized: true, ctx: { roles: a.roles, stage: o.journey?.stage, orgKind: o.journey?.org_kind, ...o.ctx }, answers: o.answers, rules, exposure })
   if (!d) return null
   d.action = renderAction(d.action, o.journey, o.refs)
-  if (o.slot === 'content' && d.outcome === 'default') return d // nothing configured for this placement: no log noise
-  await repo.logDecision(t, a, o.journey?.org_id ?? null, o.journey?.id ?? null, { trigger, rule_id: d.rule?.ruleId ?? null, rule_version: d.rule?.version ?? null, outcome: d.outcome, action: d.action, reason: { reason: d.reason, slot: o.slot ?? null, evaluated: d.evaluated } })
-  return d
+  if (o.slot && o.slot !== 'next_action' && d.outcome === 'default') return { ...d, correlationId: null } // nothing configured for this placement: no log noise
+  const correlationId = await repo.logDecision(t, a, o.journey?.org_id ?? null, o.journey?.id ?? null, { trigger, rule_id: d.rule?.ruleId ?? null, rule_version: d.rule?.version ?? null, outcome: d.outcome, action: d.action, reason: { reason: d.reason, slot: o.slot ?? null, evaluated: d.evaluated } })
+  return { ...d, correlationId }
 }
 
 // ---------------------------------------------------------------- workspace overview (portal_visit)
-export async function overview(a: Actor) {
+export async function overview(a: Actor, opts: { consentPerformance?: boolean } = {}) {
   return repo.tx(a, async (t) => {
     const journeys = await repo.listJourneys(t)
     const active = journeys.filter((j) => j.status === 'active')
@@ -59,17 +75,31 @@ export async function overview(a: Actor) {
     const delayed = ms.filter((m) => isDelayed({ status: m.status, due_date: m.due_date instanceof Date ? m.due_date.toISOString().slice(0, 10) : m.due_date }))
     // Approved versions waiting for this customer's acceptance (board 07: "Proposal approved → recipient authorised → show review / acceptance").
     const awaiting = has(a, 'customer', 'prospect') ? (await t.query(`SELECT journey_id FROM portal.proposals WHERE status = 'approved' AND org_id = ANY($1::uuid[]) ORDER BY updated_at DESC`, [a.orgIds])).rows : []
-    const ctx = { activeJourneys: active.length, incompleteDiscovery: !!incomplete, pendingReviews: has(a, 'approver') ? pending : 0, delayedMilestones: delayed.length, approvedAwaitingAcceptance: awaiting.length, objectiveKeys: active.map((j) => j.objective_key) }
+    const proposals = (await t.query(`SELECT p.id, p.status, p.current_version, p.journey_id, j.objective_key, j.objective_text FROM portal.proposals p JOIN portal.journeys j ON j.id = p.journey_id ORDER BY p.updated_at DESC LIMIT 10`)).rows
+    const outcomes = (await t.query(`SELECT o.* FROM portal.outcomes o ORDER BY o.updated_at DESC LIMIT 6`)).rows
+    // Behavioural context (M10, requirement 3): ONLY with current performance-cookie consent; otherwise not even read.
+    const web = opts.consentPerformance ? await repo.behaviour(t, a.principalId) : []
+    const webDays = new Set(web.filter((e) => e.event === 'web:page_view').map((e) => new Date(e.at).toISOString().slice(0, 10)))
+    const behaviour = { consentPerformance: !!opts.consentPerformance, recentAssets: [...new Set(web.map((e) => e.asset_key).filter(Boolean))].slice(0, 20), returningVisit: webDays.size >= 2 || web.filter((e) => e.event === 'web:page_view').length >= 2 }
+    const unread = (await repo.inbox(t, a)).filter((m) => m.status === 'delivered' && m.channel !== 'in_app').length
+    const facts = { activeJourneys: active.length, incompleteDiscovery: !!incomplete, pendingReviews: has(a, 'approver') ? pending : 0, delayedMilestones: delayed.length, approvedAwaitingAcceptance: awaiting.length,
+      stages: [...new Set(active.map((j) => j.stage))], hasMilestones: ms.length > 0, hasOutcomes: outcomes.length > 0, hasProposals: proposals.length > 0 && !has(a, 'partner') }
+    const exp = experienceFor(a.roles, facts)
+    const ctx = { activeJourneys: active.length, incompleteDiscovery: !!incomplete, pendingReviews: facts.pendingReviews, delayedMilestones: delayed.length, approvedAwaitingAcceptance: awaiting.length, objectiveKeys: active.map((j) => j.objective_key),
+      journeysPastDiscovery: active.filter((j) => j.stage !== 'discover').length, proposalsAny: proposals.length, inDelivery: active.filter((j) => ['deliver', 'measure'].includes(j.stage)).length,
+      view: 'overview', existingCustomer: has(a, 'customer'), unreadMessages: unread, modules: exp?.modules ?? [], persona: exp?.persona ?? null, ...behaviour }
     const delayedJ = delayed[0] ? journeys.find((j) => j.id === delayed[0].journey_id) ?? null : null
     const focus = incomplete ?? delayedJ ?? active[0] ?? null
     const refs = { delayed: delayedJ?.id ?? null, approved: awaiting[0]?.journey_id ?? null }
     const nextAction = await runDecision(t, a, 'portal_visit', { journey: incomplete ?? delayedJ, ctx, slot: 'next_action', refs })
     const content = await runDecision(t, a, 'portal_visit', { journey: focus, ctx, slot: 'content' })
+    const engagements = await selectEngagements(t, a, 'portal_visit', { journey: focus, ctx, refs, placements: (['banner', 'notification', 'tooltip', 'checklist', 'card'] as const).filter((p) => (p !== 'checklist' || exp?.modules.includes('readiness')) && (p !== 'card' || exp?.modules.includes('resources'))) })
     const events = await repo.recentEvents(t, 10)
-    const proposals = (await t.query(`SELECT p.id, p.status, p.current_version, p.journey_id, j.objective_key, j.objective_text FROM portal.proposals p JOIN portal.journeys j ON j.id = p.journey_id ORDER BY p.updated_at DESC LIMIT 10`)).rows
-    const outcomes = (await t.query(`SELECT o.* FROM portal.outcomes o ORDER BY o.updated_at DESC LIMIT 6`)).rows
     const metrics = has(a, 'consultant', 'approver', 'gainsight_ae') ? await repo.pilotMetrics(t) : null
-    return { journeys, nextAction, content, events, proposals, milestones: ms.slice(0, 8), delayedCount: delayed.length, outcomes, metrics }
+    // Consultants: help requests routed to them (internal notices) next to late milestones (assist queue).
+    const assist = has(a, 'consultant') ? (await t.query(`SELECT e.id, e.subject, e.created_at, e.journey_id FROM portal.engagements e WHERE e.recipient = $1 AND e.channel = 'internal' AND e.template_key LIKE 'help-requested%' ORDER BY e.created_at DESC LIMIT 10`, [a.principalId])).rows : []
+    const reviewQueue = has(a, 'approver') ? proposals.filter((p) => p.status === 'in_review') : []
+    return { journeys: exp ? emphasise(journeys, exp.emphasis) : journeys.map((j) => ({ ...j, focus: false })), experience: exp, nextAction, content, engagements, events, proposals: has(a, 'partner') ? [] : proposals, milestones: ms.slice(0, 8), delayedCount: delayed.length, delayed: delayed.slice(0, 5), outcomes, metrics, assist, reviewQueue, behaviour }
   })
 }
 
@@ -92,17 +122,20 @@ export async function startJourney(a: Actor, input: { objectiveKey: string; orgI
   })
 }
 
-export async function loadJourney(a: Actor, id: string) {
+export async function loadJourney(a: Actor, id: string, opts: { engagement?: boolean; consentPerformance?: boolean } = {}) {
   return repo.tx(a, async (t) => {
     const j = await repo.getJourney(t, a, id)
     if (!j) return null
+    // In-app engagement on the journey page (reusable across journeys: the same templates, selected by stage).
+    const engagements = opts.engagement ? await selectEngagements(t, a, 'portal_visit', { journey: j, ctx: { view: 'journey', consentPerformance: !!opts.consentPerformance }, placements: ['banner'] }) : []
+    const notices = opts.engagement ? await inAppNotices(t, a, j.id) : []
     // One transaction = one client: its queries run one after another (pg forbids concurrent queries on a client).
     const [qs, obj] = await Promise.all([cfg.questionSet(j.question_set_key, j.question_set_version), cfg.objective(j.objective_key)])
     if (!qs) throw new HttpError(500, 'Pinned question set version is missing.')
     const answers = await repo.getAnswers(t, id)
     const rec = await repo.latestRecommendation(t, id), roadmap = await repo.latestRoadmap(t, id), proposal = await repo.proposalFor(t, id)
     const milestones = await repo.milestones(t, id), outcomes = await repo.outcomes(t, id), decisions = await repo.decisionLog(t, id), revs = await repo.revisions(t, id)
-    return { journey: j, objective: obj, qs, answers, progress: progress(qs, answers), summary: summarize(qs, answers), recommendation: rec, roadmap, proposal, milestones, outcomes, decisions, revisions: revs }
+    return { journey: j, objective: obj, qs, answers, progress: progress(qs, answers), summary: summarize(qs, answers), recommendation: rec, roadmap, proposal, milestones, outcomes, decisions, revisions: revs, engagements, notices }
   })
 }
 

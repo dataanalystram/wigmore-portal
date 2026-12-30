@@ -6,7 +6,7 @@
 import pg from 'pg'
 import { getPayload } from 'payload'
 import config from '../payload.config'
-import { CONTENT, DRAFT_RULES, ENGAGEMENT_TEMPLATES, OBJECTIVES, PACKAGES, PATHWAYS, QUESTION_SETS, RULES } from './config-data'
+import { CONTENT, DRAFT_RULES, ENGAGEMENT_TEMPLATES, M10_RULES, OBJECTIVES, PACKAGES, PATHWAYS, QUESTION_SETS, RULES } from './config-data'
 import { buildRoadmap, type Pathway } from '../engine/recommend'
 import { fingerprint, priceDraft, type Package } from '../engine/commercial'
 
@@ -26,7 +26,7 @@ for (const d of PACKAGES) await upsert('packages', { key: { equals: d.key } }, d
 for (const d of CONTENT) await upsert('content-variants', { key: { equals: d.key } }, d)
 for (const d of ENGAGEMENT_TEMPLATES) await upsert('engagement-templates', { key: { equals: d.key } }, d)
 // Rules: create once (admins own them after that; re-seeding never overwrites an admin's published change)
-for (const d of RULES) await upsert('personalization-rules', { ruleId: { equals: d.ruleId } }, { ...d, lifecycle: 'active', owner: 'Experience team (demo)' }, 'published', true)
+for (const d of [...RULES, ...M10_RULES]) await upsert('personalization-rules', { ruleId: { equals: d.ruleId } }, { ...d, lifecycle: 'active', owner: 'Experience team (demo)' }, 'published', true)
 for (const d of DRAFT_RULES) await upsert('personalization-rules', { ruleId: { equals: d.ruleId } }, { ...d, lifecycle: 'active', owner: 'Experience team (demo)' }, 'draft', true)
 
 const adminEmail = process.env.SEED_ADMIN_EMAIL ?? 'ezra.quinn@example.test'
@@ -52,6 +52,8 @@ await db.query(`DELETE FROM portal.engagements WHERE org_id IN (SELECT id FROM p
 // Rows that outlive their journey (decision logs with no journey, e.g. simulations and first visits; grants) and
 // still point at demo organisations or dev principals; without this a re-seed hits their foreign keys.
 await db.query(`DELETE FROM portal.decision_logs WHERE org_id IN (SELECT id FROM portal.organizations WHERE is_demo) OR actor IN (SELECT id FROM portal.principals WHERE subject LIKE 'dev:%')`)
+// M10: journey-less events (consented web:* events, engagement impressions on an overview without a focus journey).
+await db.query(`DELETE FROM portal.journey_events WHERE org_id IN (SELECT id FROM portal.organizations WHERE is_demo) OR actor IN (SELECT id FROM portal.principals WHERE subject LIKE 'dev:%')`)
 await db.query(`DELETE FROM portal.journey_grants WHERE org_id IN (SELECT id FROM portal.organizations WHERE is_demo)`)
 await db.query(`DELETE FROM portal.engagements WHERE recipient IN (SELECT id FROM portal.principals WHERE subject LIKE 'dev:%')`)
 await db.query(`DELETE FROM portal.organizations WHERE is_demo`)

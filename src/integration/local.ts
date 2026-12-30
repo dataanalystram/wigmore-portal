@@ -51,3 +51,21 @@ export function localPorts(deps: { objectives: ObjectiveDef[]; pathways: Pathway
     evidence: { record: async () => ({ source: 'seeded-deterministic', accepted: true }) },
   }
 }
+
+// ---- M10 decisioning boundary: local adapter + the guard every adapter's answer passes through.
+import { ALLOWED_ACTIONS, decide, NEUTRAL_DEFAULT, type Decision, type DecisionInput } from '../engine/decision'
+import type { DecisioningService } from './ports'
+/**
+ * Fail closed on whatever a decisioning adapter returns: no decision without authorisation, an action outside
+ * ALLOWED_ACTIONS or a rule the portal did not supply becomes the neutral default. A remote engine can never widen access.
+ */
+export function guardDecision(input: DecisionInput, d: Decision | null): Decision | null {
+  if (!input.authorized) return null
+  if (!d) return null
+  const known = new Set(input.rules.map((r) => `${r.ruleId}@${r.version}`))
+  const okAction = (ALLOWED_ACTIONS as readonly string[]).includes(d.action?.type)
+  const okRule = d.rule === null || known.has(`${d.rule.ruleId}@${d.rule.version}`)
+  if (okAction && okRule) return d
+  return { outcome: 'default', rule: null, action: NEUTRAL_DEFAULT, channel: 'portal', evaluated: d.evaluated ?? [], reason: `adapter answer refused (${!okAction ? 'action not allowed' : 'unknown rule'}); neutral default` }
+}
+export const localDecisioning: DecisioningService = { decide: async (input) => ({ source: 'seeded-deterministic', decision: guardDecision(input, decide(input)) }) }
