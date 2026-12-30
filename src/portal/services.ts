@@ -86,6 +86,7 @@ export async function startJourney(a: Actor, input: { objectiveKey: string; orgI
     const first = visibleQuestions(qs, {})[0]?.qid ?? null
     const id = await repo.createJourney(t, a, { orgId, objectiveKey: obj.key, objectiveText: input.text?.slice(0, 500) ?? null, qsKey: qs.key, qsVersion: qs.version, firstQid: first })
     const j = (await repo.getJourney(t, a, id))!
+    await repo.audit(t, a, 'create', 'journey', id, 'allowed', orgId)
     await runDecision(t, a, 'objective_selected', { journey: j, slot: 'content' })
     return { id }
   })
@@ -147,6 +148,7 @@ export async function completeDiscovery(a: Actor, journeyId: string) {
     const rec = await ports.recommender.recommend(ctx)
     const ontology = await ports.ontology.evaluate(ctx)
     await repo.setStage(t, a, j, 'recommend', 'discovery_completed')
+    await repo.audit(t, a, 'complete_discovery', 'journey', j.id, 'allowed', j.org_id)
     const pw = rec.primary
     const body = { source: rec.source, title: pw?.title ?? 'Consultant review needed', why: pw?.why ?? 'Your answers do not yet support a confident pathway. A Wigmore consultant will review them with you; no outcome is promised yet.',
       confidence: rec.confidence, unresolved: rec.unresolved, alternatives: rec.alternatives, prerequisites: pw?.prerequisites ?? [], dependencies: pw?.dependencies ?? [], risks: pw?.risks ?? [],
@@ -191,6 +193,7 @@ export async function createDraftProposal(a: Actor, journeyId: string) {
     const pid = (await t.query(`INSERT INTO portal.proposals (journey_id, org_id, status, current_version, created_by) VALUES ($1,$2,'draft',1,$3) RETURNING id`, [j.id, j.org_id, a.principalId])).rows[0].id
     await t.query('INSERT INTO portal.proposal_versions (proposal_id, version, org_id, body, fingerprint, created_by) VALUES ($1,1,$2,$3,$4,$5)', [pid, j.org_id, body, fingerprint(body), a.principalId])
     await repo.setStage(t, a, j, 'validate', 'proposal_drafted')
+    await repo.audit(t, a, 'create', 'proposal', pid, 'allowed', j.org_id)
     return { proposalId: pid }
   })
 }
@@ -283,7 +286,10 @@ async function seedDelivery(t: Tx, a: Actor, j: repo.Journey) {
   const metric = ans.success_metric?.state === 'answered' ? metricQ?.options?.find((o) => o.value === ans.success_metric.value)?.label : null
   if (metric && ans.baseline?.state === 'answered' && ans.target?.state === 'answered' && !(await repo.outcomes(t, j.id)).length) {
     const b = Number(ans.baseline.value), tg = Number(ans.target.value)
-    await t.query(`INSERT INTO portal.outcomes (journey_id, org_id, metric, unit, direction, baseline, target, is_demo) VALUES ($1,$2,$3,$4,$5,$6,$7,false)`, [j.id, j.org_id, metric, metric.includes('%') ? '%' : 'value', tg < b ? 'decrease' : 'increase', b, tg])
+    // Measurement period: from acceptance to the customer's "first results" date, else to the end of the roadmap.
+    const start = new Date().toISOString().slice(0, 10)
+    const end = ans.target_date?.state === 'answered' && typeof ans.target_date.value === 'string' && ans.target_date.value > start ? ans.target_date.value : (rm?.body.stages.at(-1)?.end ?? null)
+    await t.query(`INSERT INTO portal.outcomes (journey_id, org_id, metric, unit, direction, baseline, target, period_start, period_end, is_demo) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,false)`, [j.id, j.org_id, metric, metric.includes('%') ? '%' : 'value', tg < b ? 'decrease' : 'increase', b, tg, start, end])
   }
 }
 
@@ -297,6 +303,7 @@ export async function updateMilestone(a: Actor, milestoneId: string, status: 'pl
     if (!has(a, 'consultant')) { await repo.audit(t, a, 'update', 'milestone', m.id, 'denied', m.org_id); throw FORBIDDEN('Milestones are updated by the delivery team.') }
     const j = (await repo.getJourney(t, a, m.journey_id))!
     await t.query('UPDATE portal.milestones SET status = $2, updated_at = now() WHERE id = $1', [m.id, status])
+    await repo.audit(t, a, 'update', 'milestone', m.id, 'allowed', m.org_id)
     await repo.event(t, a, m.org_id, j.id, `milestone_${status}`, { milestone: m.id })
     if (status === 'delayed') {
       const d = await runDecision(t, a, 'milestone_delayed', { journey: j })
@@ -318,6 +325,7 @@ export async function recordOutcome(a: Actor, outcomeId: string, input: { actual
     if (!has(a, 'consultant', 'customer')) { await repo.audit(t, a, 'update', 'outcome', o.id, 'denied', o.org_id); throw FORBIDDEN() }
     const ev = [...(o.evidence ?? []), { label: input.evidence.slice(0, 200), recordedAt: new Date().toISOString().slice(0, 10), source: 'portal', by: a.name }]
     await t.query('UPDATE portal.outcomes SET actual = $2, evidence = $3, updated_at = now() WHERE id = $1', [o.id, input.actual, JSON.stringify(ev)])
+    await repo.audit(t, a, 'update', 'outcome', o.id, 'allowed', o.org_id)
     const j = (await repo.getJourney(t, a, o.journey_id))!
     await repo.event(t, a, o.org_id, j.id, 'outcome_recorded', { outcome: o.id })
     if (j.stage === 'deliver') await repo.setStage(t, a, j, 'measure', 'measurement_started') // first measured actual: the journey is now measured against its baseline

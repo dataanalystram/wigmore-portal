@@ -709,6 +709,8 @@ for (const F of FAMILIES) {
     const ms = (await db.query('SELECT id FROM portal.milestones WHERE journey_id = $1 ORDER BY sort', [id])).rows
     const oc = (await db.query('SELECT id FROM portal.outcomes WHERE journey_id = $1', [id])).rows[0]?.id
     expect(ms.length >= 1 && oc, `delivery set up: ${ms.length} milestones, outcome ${oc ? 'defined' : 'missing'}`)
+    const period = (await db.query('SELECT period_start, period_end FROM portal.outcomes WHERE id = $1', [oc])).rows[0]
+    expect(period.period_start && period.period_end && period.period_end > period.period_start, 'outcome has a measurement period (acceptance → first-results date)')
     // Delivery: the delegated consultant completes the first milestone.
     const c = await as('cora'); await c.page.goto(`/workspace/journeys/${id}?tab=delivery`); await c.page.click(`[data-testid="ms-done-${ms[0].id}"]`)
     await until(async () => (await db.query('SELECT status FROM portal.milestones WHERE id = $1', [ms[0].id])).rows[0].status === 'done', 'milestone done'); await c.ctx.close()
