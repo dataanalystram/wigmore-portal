@@ -47,7 +47,7 @@ p { margin: 0; } ul, ol { margin: 0; padding: 0; }
 .nav { display: flex; align-items: center; gap: var(--s-5); height: 60px; }
 .brand { display: flex; align-items: baseline; gap: 10px; font-weight: 600; letter-spacing: -0.02em; white-space: nowrap; }
 .brand b { font-size: 1.02rem; } .brand span { font-family: var(--mono); font-size: .68rem; letter-spacing: .1em; text-transform: uppercase; color: var(--dim); }
-.nav-links { display: flex; gap: 2px; list-style: none; overflow-x: auto; scrollbar-width: none; }
+.nav-links { display: flex; gap: 2px; list-style: none; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .nav-links a { display: block; padding: 6px 10px; font-size: .9rem; color: var(--muted); border-radius: var(--radius); white-space: nowrap; transition: color var(--dur-quick) var(--ease-out), background var(--dur-quick) var(--ease-out); }
 .nav-links a:hover { color: var(--fg); } .nav-links a[aria-current='page'] { color: var(--fg); background: rgba(255, 255, 255, .05); }
 .nav-end { margin-left: auto; display: flex; align-items: center; gap: var(--s-3); }
@@ -255,6 +255,9 @@ main { min-height: calc(100vh - 60px); }
 .footer .container { display: flex; justify-content: space-between; gap: var(--s-4); flex-wrap: wrap; }
 
 @media (max-width: 1024px) {
+  /* Tablet: primary navigation moves to its own row so five links plus the identity block never overflow. */
+  .nav { gap: var(--s-3); height: auto; min-height: 56px; flex-wrap: wrap; padding: 8px 0; }
+  .nav-links { order: 3; width: 100%; margin: 0 -10px; }
   .split { grid-template-columns: minmax(0, 1fr); gap: var(--s-6); } .split > aside { position: static; }
   .how { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: var(--s-6); } .how li:nth-child(3) { border-left: 0; padding-left: 0; }
   .band { grid-template-columns: minmax(0, 1fr); gap: var(--s-4); }

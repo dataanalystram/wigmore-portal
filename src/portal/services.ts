@@ -263,10 +263,12 @@ async function seedDelivery(t: Tx, a: Actor, j: repo.Journey) {
 
 // ---------------------------------------------------------------- delivery and outcomes
 export async function updateMilestone(a: Actor, milestoneId: string, status: 'planned' | 'in_progress' | 'done' | 'delayed') {
-  if (!has(a, 'consultant')) throw FORBIDDEN('Milestones are updated by the delivery team.')
   return repo.tx(a, async (t) => {
+    // Look up under RLS first: an id outside the actor's organisations answers exactly like an id that does not exist
+    // (404, same body), whatever the actor's role. The role check applies only to milestones the actor can see.
     const m = UUID.test(milestoneId) ? (await t.query('SELECT * FROM portal.milestones WHERE id = $1', [milestoneId])).rows[0] : null
-    if (!m) { await repo.audit(t, a, 'update', 'milestone', milestoneId, 'denied'); throw NOT_AVAILABLE() }
+    if (!m) { await repo.audit(t, a, 'update', 'milestone', UUID.test(milestoneId) ? milestoneId : null, 'denied'); throw NOT_AVAILABLE() }
+    if (!has(a, 'consultant')) { await repo.audit(t, a, 'update', 'milestone', m.id, 'denied', m.org_id); throw FORBIDDEN('Milestones are updated by the delivery team.') }
     const j = (await repo.getJourney(t, a, m.journey_id))!
     await t.query('UPDATE portal.milestones SET status = $2, updated_at = now() WHERE id = $1', [m.id, status])
     await repo.event(t, a, m.org_id, j.id, `milestone_${status}`, { milestone: m.id })
@@ -283,10 +285,11 @@ export async function updateMilestone(a: Actor, milestoneId: string, status: 'pl
 }
 
 export async function recordOutcome(a: Actor, outcomeId: string, input: { actual: number; evidence: string }) {
-  if (!has(a, 'consultant', 'customer')) throw FORBIDDEN()
   return repo.tx(a, async (t) => {
+    // Same order as updateMilestone: existence (under RLS) before role, so outsiders always get the 404.
     const o = UUID.test(outcomeId) ? (await t.query('SELECT * FROM portal.outcomes WHERE id = $1', [outcomeId])).rows[0] : null
-    if (!o) { await repo.audit(t, a, 'update', 'outcome', outcomeId, 'denied'); throw NOT_AVAILABLE() }
+    if (!o) { await repo.audit(t, a, 'update', 'outcome', UUID.test(outcomeId) ? outcomeId : null, 'denied'); throw NOT_AVAILABLE() }
+    if (!has(a, 'consultant', 'customer')) { await repo.audit(t, a, 'update', 'outcome', o.id, 'denied', o.org_id); throw FORBIDDEN() }
     const ev = [...(o.evidence ?? []), { label: input.evidence.slice(0, 200), recordedAt: new Date().toISOString().slice(0, 10), source: 'portal', by: a.name }]
     await t.query('UPDATE portal.outcomes SET actual = $2, evidence = $3, updated_at = now() WHERE id = $1', [o.id, input.actual, JSON.stringify(ev)])
     const j = (await repo.getJourney(t, a, o.journey_id))!

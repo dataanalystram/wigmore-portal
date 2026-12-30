@@ -152,7 +152,9 @@ await t('S1 approver review → authorised approval → immutable approved versi
   await page.waitForSelector('[data-testid="proposal"][data-status="accepted"]', { timeout: 15000 })
   await page.goto(`/workspace/journeys/${pid}?tab=delivery`); await page.waitForSelector('[data-testid="delivery"]')
   expect(await page.locator('[data-testid^="milestone-"]').count() >= 4, 'milestones created from the roadmap')
-  await page.goto('/workspace'); expect((await page.locator('[data-testid="journey-improve-education"] .status').textContent())?.includes('Delivery'), 'workspace shows delivery stage')
+  await page.goto('/workspace') // the classifier may file the free-text objective under education or onboarding: find the row by journey id
+  const st = await page.locator(`[data-testid="journey-list"] a[href="/workspace/journeys/${pid}"] .status`).textContent({ timeout: 10000 })
+  expect(st?.includes('Delivery'), `workspace shows delivery stage (got ${st})`)
   const v = (await db.query('SELECT approved FROM portal.proposal_versions WHERE proposal_id = $1 AND version = 1', [priyaProposal])).rows[0]
   expect(v.approved === true, 'version 1 flagged approved')
   await ctx.close()
@@ -232,7 +234,7 @@ await t('S4 customer: delayed milestone → corrective action rule; outcome evid
   expect(await s.page.locator('[data-testid="next-action"]').getAttribute('data-rule') === 'milestone-delayed-corrective', 'corrective action selected')
   await s.page.goto(`/workspace/journeys/${await jid('Tailspin Software', 'reduce-churn')}?tab=delivery`); await s.page.waitForSelector('[data-testid="delivery"]')
   expect(await s.page.locator('.fictional', { hasText: 'Demo data' }).count() >= 1, 'demo data labelled')
-  const oc = (await db.query('SELECT id FROM portal.outcomes WHERE journey_id = $1 ORDER BY created_at, id LIMIT 1', [await jid('Tailspin Software', 'reduce-churn')])).rows[0]?.id
+  const oc = (await db.query('SELECT id FROM portal.outcomes WHERE journey_id = $1 ORDER BY id LIMIT 1', [await jid('Tailspin Software', 'reduce-churn')])).rows[0]?.id
   expect(oc, 'Tailspin outcome exists')
   await check(s.page, 'journey delivery', ['delivery', `outcome-actual-${oc}`, `outcome-evidence-${oc}`, `record-outcome-${oc}`])
   await s.page.fill(`[data-testid="outcome-actual-${oc}"]`, '89')
@@ -383,7 +385,8 @@ await t('Rate limits: classify (30/min) and dev sign-in (60/min) return 429; spo
   expect(bad.status() === 403, `dev sign-in cross-origin → ${bad.status()}`)
   const unk = await ctx.request.post('/auth/dev', { headers: spoof(2), data: { persona: 'mallory' } })
   expect(unk.status() === 422, `unknown persona → ${unk.status()}`)
-  const run = async (url, data, n) => { const c = []; for (let i = 0; i < n; i++) { const st = (await ctx.request.post(url, { headers: spoof(i), data })).status(); c.push(st); if (st === 429) break } return c }
+  // Cookies cleared before every request: a session cookie would (correctly) move the caller to a per-principal bucket.
+  const run = async (url, data, n) => { const c = []; for (let i = 0; i < n; i++) { await ctx.clearCookies(); const st = (await ctx.request.post(url, { headers: spoof(i), data })).status(); c.push(st); if (st === 429) break } return c }
   const codes = await run('/portal-api/classify', { text: 'reduce churn' }, 31)
   const ok = codes.filter((c) => c === 200).length
   expect(codes.at(-1) === 429 && ok === codes.length - 1 && ok <= 30 && ok >= 25, `classify with a new spoofed address per request: ${ok} × 200 then ${codes.at(-1)}`)
@@ -565,10 +568,15 @@ await t('Keyboard only: answer a question, move through the runner and reach eve
   await m.page.keyboard.press('Enter')
   await m.page.waitForFunction((p) => document.querySelector('[data-testid="question-form"]')?.getAttribute('data-qid') !== p, first, { timeout: 15000 })
   await m.page.waitForFunction(() => document.activeElement?.id === 'q-legend', null, { timeout: 3000 }) // focus moves to the next question legend
-  await m.page.goto('/workspace'); const nav = await m.page.locator('nav[aria-label="Primary"] a').count()
-  const seen = new Set()
-  for (let i = 0; i < 40 && seen.size < nav; i++) { await m.page.keyboard.press('Tab'); const tid = await m.page.evaluate(() => document.activeElement?.closest('nav[aria-label="Primary"]') ? document.activeElement.getAttribute('data-testid') : null); if (tid) seen.add(tid) }
-  expect(seen.size === nav, `tab reached ${seen.size}/${nav} nav links`)
+  await m.page.goto('/workspace'); await m.page.waitForSelector('[data-testid="next-action"]'); await m.page.waitForLoadState('networkidle')
+  const nav = await m.page.locator('nav[aria-label="Primary"] a').count()
+  const seen = new Set(), trail = []
+  for (let i = 0; i < 40 && seen.size < nav; i++) {
+    await m.page.keyboard.press('Tab')
+    const [tid, desc] = await m.page.evaluate(() => { const e = document.activeElement; return [e?.closest('nav[aria-label="Primary"]') ? e.getAttribute('data-testid') : null, `${e?.tagName?.toLowerCase()}${e?.getAttribute('data-testid') ? '[' + e.getAttribute('data-testid') + ']' : ''}${e?.className ? '.' + String(e.className).split(' ')[0] : ''}`] })
+    trail.push(desc); if (tid) seen.add(tid)
+  }
+  expect(seen.size === nav, `tab reached ${seen.size}/${nav} nav links; focus trail: ${trail.slice(0, 12).join(' → ')}`)
   await m.ctx.close()
 })
 
