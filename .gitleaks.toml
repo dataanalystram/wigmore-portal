@@ -1,0 +1,13 @@
+# gitleaks settings for this repo: default rules, plus build output that is never committed.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Build output and installed packages (never committed)"
+paths = [
+  '''(^|/)\.next/''',
+  '''(^|/)node_modules/''',
+  # signals-out/ was pushed once by mistake (commit 0a45287) and removed in 7f6889f. Its 322 hits are
+  # "key": dedupe hashes in public job-feed data, checked 4 Nov 2026: no credentials.
+  '''(^|/)signals-out/''',
+]

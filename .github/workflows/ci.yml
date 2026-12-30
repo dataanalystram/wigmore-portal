@@ -1,0 +1,119 @@
+# CI for the Wigmore Portal. Mirrors the website's conventions: least-privilege token, actions pinned to full SHAs,
+# throwaway Postgres 17 and per-run secrets, every check blocking. No deploy, no cloud database (ADR 0004).
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secrets-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: gitleaks (checksum-verified binary)
+        run: |
+          curl -sSLo gl.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gl.tgz" | sha256sum -c -
+          tar -xzf gl.tgz gitleaks
+          ./gitleaks git --redact --no-banner --exit-code 1 .
+
+  dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --ignore-scripts
+      - name: Block high/critical advisories in production dependencies
+        run: node scripts/audit-check.mjs
+
+  static-analysis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: pipx run semgrep==1.183.0 scan --error --metrics=off --config p/typescript --config p/nextjs --config p/owasp-top-ten --config p/nodejs --config p/secrets --exclude src/migrations --exclude src/payload-types.ts --exclude .next
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_USER: ci, POSTGRES_PASSWORD: ci, POSTGRES_DB: wp_ci }
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U ci" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URI: postgres://ci:ci@localhost:5432/wp_ci
+      PORTAL_ORIGIN: http://localhost:3000
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Per-run throwaway secrets (never real ones)
+        run: |
+          PS=$(openssl rand -hex 32); SK=$(openssl rand -hex 32); AP=$(openssl rand -hex 16)
+          echo "::add-mask::$PS"; echo "::add-mask::$SK"; echo "::add-mask::$AP"
+          echo "PAYLOAD_SECRET=$PS" >> "$GITHUB_ENV"; echo "PORTAL_SESSION_KEY=$SK" >> "$GITHUB_ENV"
+          echo "PORTAL_APP_PASSWORD=$AP" >> "$GITHUB_ENV"; echo "PORTAL_DATABASE_URI=postgres://portal_app:$AP@localhost:5432/wp_ci" >> "$GITHUB_ENV"
+      - name: Admin import map
+        run: npx payload generate:importmap
+      - name: Typecheck
+        run: npx tsc --noEmit
+      - name: Unit tests
+        run: npx tsx --test scripts/unit-test.ts
+      - name: Guard tests (dev persona switcher impossible in production builds, sessions)
+        run: npx tsx --test scripts/guard-test.ts
+      - name: Migrations apply cleanly and are verified (Payload + portal RLS schema)
+        run: bash ci/migrate-verified.sh
+      - name: Seed (fictional demo data)
+        run: npx tsx src/seed/seed.ts
+      - name: Database and integration tests as the non-privileged role portal_app
+        run: npx tsx --test --test-concurrency=1 scripts/db-test.ts
+      - name: Production-profile build (no dev personas)
+        run: PORTAL_ENV=production npx next build
+      - name: Client bundle scan (production profile)
+        run: bash scripts/security/client-bundle-scan.sh .next/static production
+      - name: Production build serves no persona sign-in
+        run: |
+          PORTAL_ENV=production npx next start -p 3000 > /tmp/next-prod.log 2>&1 & P=$!
+          for i in $(seq 1 60); do curl -sf -o /dev/null http://localhost:3000/ && break; sleep 2; done
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'origin: http://localhost:3000' -H 'content-type: application/json' -d '{"persona":"sam"}' http://localhost:3000/auth/dev)
+          kill $P; echo "POST /auth/dev on production build: $code"; [ "$code" = "404" ]
+      - name: E2E build (development persona profile, local only)
+        run: rm -rf .next && PORTAL_DEV_PERSONAS=enabled PORTAL_ENV=ci npx next build
+      - name: Playwright browser
+        run: npx playwright install --with-deps chromium || npx playwright install chromium
+      - name: End-to-end scenarios, axe, breakpoints, reduced motion, id/test-id crawler, screenshots
+        run: |
+          npx tsx src/seed/seed.ts > /dev/null
+          PORTAL_DEV_PERSONAS=enabled PORTAL_ENV=ci npx next start -p 3000 > /tmp/next-e2e.log 2>&1 & P=$!
+          for i in $(seq 1 60); do curl -sf -o /dev/null http://localhost:3000/ && break; sleep 2; done
+          set +e; node scripts/e2e.mjs; RC=$?; kill $P
+          [ $RC -ne 0 ] && tail -n 80 /tmp/next-e2e.log
+          exit $RC
+      - name: Upload evidence (screenshots, e2e results; fictional data only)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: evidence
+          if-no-files-found: ignore
+          path: |
+            screenshots/
+            test-results/
