@@ -95,7 +95,10 @@ jobs:
           PORTAL_ENV=production npx next start -p 3000 > /tmp/next-prod.log 2>&1 & P=$!
           for i in $(seq 1 60); do curl -sf -o /dev/null http://localhost:3000/ && break; sleep 2; done
           code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'origin: http://localhost:3000' -H 'content-type: application/json' -d '{"persona":"sam"}' http://localhost:3000/auth/dev)
-          kill $P; echo "POST /auth/dev on production build: $code"; [ "$code" = "404" ]
+          form=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'origin: http://localhost:3000' -H 'content-type: application/x-www-form-urlencoded' -d 'persona=sam' http://localhost:3000/auth/dev)
+          curl -s http://localhost:3000/sign-in > /tmp/signin.html; markup=$(grep -c 'persona-list' /tmp/signin.html || true)
+          kill $P; echo "POST /auth/dev on production build: json $code, form $form; persona markup on /sign-in: $markup"
+          [ "$code" = "404" ] && [ "$form" = "404" ] && [ "$markup" = "0" ]
       - name: E2E build (development persona profile, local only)
         run: rm -rf .next && PORTAL_DEV_PERSONAS=enabled PORTAL_ENV=ci npx next build
       - name: Playwright browser
@@ -116,4 +119,4 @@ jobs:
           if-no-files-found: ignore
           path: |
             screenshots/
-            test-results/
+            test-results/e2e.json
