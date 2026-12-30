@@ -1,6 +1,6 @@
 # Design self-review
 
-Ram's checklist, applied twice: once before closing M1 and once before M8.
+The product owner's design checklist, applied: once before closing M1 and once before M8.
 
 **Status:** passes 1–2 were code and markup reviews. Passes 3–4 below were done on real Chromium screenshots from CI (evidence artifact), reviewed one by one; final screenshots are from run 52810235854 and live in `docs/screenshots/`.
 

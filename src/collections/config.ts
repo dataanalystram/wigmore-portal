@@ -9,7 +9,7 @@ const conditionSchema: V<unknown> = v.lazy(() => v.union([
   v.object({ q: v.string({ min: 1, max: 60 }), op: v.enum(OPS), value: v.optional(v.unknown()) }),
   v.object({ ctx: v.string({ min: 1, max: 40 }), op: v.enum(OPS), value: v.optional(v.unknown()) }),
 ]))
-export const actionSchema = v.object({ type: v.enum(ALLOWED_ACTIONS), label: v.optional(v.string({ max: 120 })), href: v.optional(v.string({ max: 200, pattern: /^(\/(?!\/)[\w\-/#?=&.]*|\{\{(resumeHref|journeyHref)\}\}[\w\-/#?=&.]*)$/ })), contentKey: v.optional(v.string({ max: 80 })), templateKey: v.optional(v.string({ max: 80 })) })
+export const actionSchema = v.object({ type: v.enum(ALLOWED_ACTIONS), label: v.optional(v.string({ max: 120 })), href: v.optional(v.string({ max: 200, pattern: /^(\/(?!\/)[\w\-/#?=&.]*|\{\{(resumeHref|journeyHref|delayedHref|approvedHref)\}\}[\w\-/#?=&.]*)$/ })), contentKey: v.optional(v.string({ max: 80 })), templateKey: v.optional(v.string({ max: 80 })) })
 const jsonValidator = (schema: V<unknown>, optional = true) => (val: unknown) => {
   if (val === null || val === undefined || val === '') return optional ? true : 'Required'
   const r = safeParse(schema, val)

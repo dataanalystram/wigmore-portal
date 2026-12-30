@@ -4,6 +4,7 @@ import { postgresAdapter } from '@payloadcms/db-postgres'
 import { buildConfig, defaultLoggerOptions } from 'payload'
 import { ContentVariants, EngagementTemplates, Objectives, Packages, Pathways, PersonalizationRules, QuestionSets, Users } from './collections/config'
 import { redactLogArgs } from './lib/logRedact'
+import { previewOnlyEmail } from './lib/emailPreview'
 
 const dirname = path.dirname(fileURLToPath(import.meta.url))
 const secret = process.env.PAYLOAD_SECRET
@@ -17,5 +18,6 @@ export default buildConfig({
   db: postgresAdapter({ pool: { connectionString: process.env.DATABASE_URI }, push: false }),
   graphQL: { disable: true },
   telemetry: false,
+  email: previewOnlyEmail,
   logger: { options: { hooks: { logMethod: redactLogArgs } }, destination: defaultLoggerOptions },
 })

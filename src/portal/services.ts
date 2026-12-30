@@ -6,7 +6,7 @@
 import { decide, type Action, type Decision, type Rule, type Trigger } from '../engine/decision'
 import { progress, step, summarize, validateAnswer, visibleQuestions } from '../engine/discovery'
 import { buildRoadmap, type Pathway } from '../engine/recommend'
-import { fingerprint, priceDraft, transition, type Capability, type ProposalStatus } from '../engine/commercial'
+import { fingerprint, NEEDS_COMMENT, priceDraft, transition, type Capability, type ProposalStatus } from '../engine/commercial'
 import { isDelayed } from '../engine/outcomes'
 import type { Answers, AnswerState, Ctx, QuestionSet } from '../engine/types'
 import { localPorts } from '../integration/local'
@@ -20,9 +20,15 @@ const NOT_AVAILABLE = () => new HttpError(404, 'This item is not available to yo
 const FORBIDDEN = (msg = 'You are not allowed to do this.') => new HttpError(403, msg)
 
 export const journeyHref = (id: string) => `/workspace/journeys/${id}`
-export function renderAction(a: Action, j?: { id: string } | null): Action {
+/**
+ * Fill an action's link. {{journeyHref}}/{{resumeHref}} use the journey the decision was made for; {{delayedHref}}
+ * and {{approvedHref}} name the journey the triggering fact belongs to, so a corrective or acceptance action never
+ * links to a different journey that merely happens to be in focus.
+ */
+export function renderAction(a: Action, j?: { id: string } | null, refs: { delayed?: string | null; approved?: string | null } = {}): Action {
   if (!a.href) return a
   const href = a.href.replace('{{resumeHref}}', j ? `${journeyHref(j.id)}/discover` : '/workspace').replace('{{journeyHref}}', j ? journeyHref(j.id) : '/workspace')
+    .replace('{{delayedHref}}', refs.delayed ? journeyHref(refs.delayed) : '/workspace').replace('{{approvedHref}}', refs.approved ? journeyHref(refs.approved) : '/workspace')
   return { ...a, href }
 }
 
@@ -30,13 +36,13 @@ type Slot = 'next_action' | 'content'
 const SLOT_TYPES: Record<Slot, string[]> = { next_action: ['show_next_action', 'show_corrective_action'], content: ['show_content', 'show_evidence'] }
 
 /** Decide + log. Rules are filtered to the placement (slot), like PX/Pendo placements; the engine never sees data. */
-export async function runDecision(t: Tx, a: Actor, trigger: Trigger, o: { journey?: repo.Journey | null; answers?: Answers; ctx?: Ctx; slot?: Slot; rules?: Rule[] }): Promise<Decision | null> {
+export async function runDecision(t: Tx, a: Actor, trigger: Trigger, o: { journey?: repo.Journey | null; answers?: Answers; ctx?: Ctx; slot?: Slot; rules?: Rule[]; refs?: { delayed?: string | null; approved?: string | null } }): Promise<Decision | null> {
   let rules = o.rules ?? (await cfg.rules())
   if (o.slot) rules = rules.filter((r) => SLOT_TYPES[o.slot!].includes(r.action.type))
   const history = await repo.ruleHistory(t, o.journey?.id ?? null, a.principalId)
   const d = decide({ trigger, authorized: true, ctx: { roles: a.roles, stage: o.journey?.stage, orgKind: o.journey?.org_kind, ...o.ctx }, answers: o.answers, rules, history })
   if (!d) return null
-  d.action = renderAction(d.action, o.journey)
+  d.action = renderAction(d.action, o.journey, o.refs)
   if (o.slot === 'content' && d.outcome === 'default') return d // nothing configured for this placement: no log noise
   await repo.logDecision(t, a, o.journey?.org_id ?? null, o.journey?.id ?? null, { trigger, rule_id: d.rule?.ruleId ?? null, rule_version: d.rule?.version ?? null, outcome: d.outcome, action: d.action, reason: { reason: d.reason, slot: o.slot ?? null, evaluated: d.evaluated } })
   return d
@@ -51,9 +57,13 @@ export async function overview(a: Actor) {
     const pending = (await t.query(`SELECT count(*)::int AS n FROM portal.proposals WHERE status = 'in_review'`)).rows[0].n as number
     const ms = (await t.query(`SELECT m.*, j.objective_key FROM portal.milestones m JOIN portal.journeys j ON j.id = m.journey_id ORDER BY m.due_date`)).rows
     const delayed = ms.filter((m) => isDelayed({ status: m.status, due_date: m.due_date instanceof Date ? m.due_date.toISOString().slice(0, 10) : m.due_date }))
-    const ctx = { activeJourneys: active.length, incompleteDiscovery: !!incomplete, pendingReviews: has(a, 'approver') ? pending : 0, delayedMilestones: delayed.length, objectiveKeys: active.map((j) => j.objective_key) }
-    const focus = incomplete ?? (delayed[0] ? journeys.find((j) => j.id === delayed[0].journey_id) : null) ?? active[0] ?? null
-    const nextAction = await runDecision(t, a, 'portal_visit', { journey: incomplete ?? (delayed[0] ? focus : null), ctx, slot: 'next_action' })
+    // Approved versions waiting for this customer's acceptance (board 07: "Proposal approved → recipient authorised → show review / acceptance").
+    const awaiting = has(a, 'customer', 'prospect') ? (await t.query(`SELECT journey_id FROM portal.proposals WHERE status = 'approved' AND org_id = ANY($1::uuid[]) ORDER BY updated_at DESC`, [a.orgIds])).rows : []
+    const ctx = { activeJourneys: active.length, incompleteDiscovery: !!incomplete, pendingReviews: has(a, 'approver') ? pending : 0, delayedMilestones: delayed.length, approvedAwaitingAcceptance: awaiting.length, objectiveKeys: active.map((j) => j.objective_key) }
+    const delayedJ = delayed[0] ? journeys.find((j) => j.id === delayed[0].journey_id) ?? null : null
+    const focus = incomplete ?? delayedJ ?? active[0] ?? null
+    const refs = { delayed: delayedJ?.id ?? null, approved: awaiting[0]?.journey_id ?? null }
+    const nextAction = await runDecision(t, a, 'portal_visit', { journey: incomplete ?? delayedJ, ctx, slot: 'next_action', refs })
     const content = await runDecision(t, a, 'portal_visit', { journey: focus, ctx, slot: 'content' })
     const events = await repo.recentEvents(t, 10)
     const proposals = (await t.query(`SELECT p.id, p.status, p.current_version, p.journey_id, j.objective_key, j.objective_text FROM portal.proposals p JOIN portal.journeys j ON j.id = p.journey_id ORDER BY p.updated_at DESC LIMIT 10`)).rows
@@ -85,9 +95,12 @@ export async function loadJourney(a: Actor, id: string) {
   return repo.tx(a, async (t) => {
     const j = await repo.getJourney(t, a, id)
     if (!j) return null
-    const [answers, qs, obj] = await Promise.all([repo.getAnswers(t, id), cfg.questionSet(j.question_set_key, j.question_set_version), cfg.objective(j.objective_key)])
+    // One transaction = one client: its queries run one after another (pg forbids concurrent queries on a client).
+    const [qs, obj] = await Promise.all([cfg.questionSet(j.question_set_key, j.question_set_version), cfg.objective(j.objective_key)])
     if (!qs) throw new HttpError(500, 'Pinned question set version is missing.')
-    const [rec, roadmap, proposal, milestones, outcomes, decisions, revs] = await Promise.all([repo.latestRecommendation(t, id), repo.latestRoadmap(t, id), repo.proposalFor(t, id), repo.milestones(t, id), repo.outcomes(t, id), repo.decisionLog(t, id), repo.revisions(t, id)])
+    const answers = await repo.getAnswers(t, id)
+    const rec = await repo.latestRecommendation(t, id), roadmap = await repo.latestRoadmap(t, id), proposal = await repo.proposalFor(t, id)
+    const milestones = await repo.milestones(t, id), outcomes = await repo.outcomes(t, id), decisions = await repo.decisionLog(t, id), revs = await repo.revisions(t, id)
     return { journey: j, objective: obj, qs, answers, progress: progress(qs, answers), summary: summarize(qs, answers), recommendation: rec, roadmap, proposal, milestones, outcomes, decisions, revisions: revs }
   })
 }
@@ -157,7 +170,9 @@ export async function createDraftProposal(a: Actor, journeyId: string) {
   return repo.tx(a, async (t) => {
     const j = await repo.getJourney(t, a, journeyId)
     if (!j) throw NOT_AVAILABLE()
-    if (await repo.proposalFor(t, j.id)) throw new HttpError(409, 'A proposal already exists for this journey.')
+    const existing = await repo.proposalFor(t, j.id)
+    // One live proposal per journey; after a decline or a withdrawal a fresh draft (new proposal, v1) may be prepared.
+    if (existing && !['rejected', 'withdrawn'].includes(existing.status)) throw new HttpError(409, 'A proposal already exists for this journey.')
     const rec = await repo.latestRecommendation(t, j.id)
     const rm = await repo.latestRoadmap(t, j.id)
     if (!rec || !rm) throw new HttpError(422, 'A recommendation and roadmap are needed before a draft proposal.')
@@ -189,21 +204,24 @@ async function loadProposal(t: Tx, a: Actor, proposalId: string) {
   return { p, v, j }
 }
 
-export async function proposalAction(a: Actor, proposalId: string, input: { action: 'submit' | 'approve' | 'request_changes' | 'accept' | 'withdraw' | 'revise'; fingerprint?: string; comment?: string; assumptions?: string[]; exclusions?: string[] }) {
+const REVIEW = ['approve', 'request_changes', 'reject']
+const DECISION: Record<string, 'approved' | 'changes_requested' | 'rejected'> = { approve: 'approved', request_changes: 'changes_requested', reject: 'rejected' }
+export async function proposalAction(a: Actor, proposalId: string, input: { action: 'submit' | 'approve' | 'request_changes' | 'reject' | 'accept' | 'withdraw' | 'revise'; fingerprint?: string; comment?: string; assumptions?: string[]; exclusions?: string[] }) {
   return repo.tx(a, async (t) => {
     const { p, v, j } = await loadProposal(t, a, proposalId)
     const isAuthor = v.created_by === a.principalId
     const caps = capsOf(a)
     // Approvers may review only organisations they are assigned to as approver (membership), never by role alone.
-    if ((input.action === 'approve' || input.action === 'request_changes') && !(await t.query(`SELECT 1 FROM portal.memberships WHERE principal_id = $1 AND org_id = $2 AND relation = 'approver' AND (expires_at IS NULL OR expires_at > now())`, [a.principalId, p.org_id])).rowCount) {
+    if (REVIEW.includes(input.action) && !(await t.query(`SELECT 1 FROM portal.memberships WHERE principal_id = $1 AND org_id = $2 AND relation = 'approver' AND (expires_at IS NULL OR expires_at > now())`, [a.principalId, p.org_id])).rowCount) {
       await repo.audit(t, a, input.action, 'proposal', p.id, 'denied', p.org_id); throw FORBIDDEN('You are not an assigned approver for this organisation.')
     }
     const tr = transition(p.status as ProposalStatus, input.action, caps, { isVersionAuthor: isAuthor })
     if (!tr.ok) { await repo.audit(t, a, input.action, 'proposal', p.id, 'denied', p.org_id); throw new HttpError(tr.error.startsWith('not authorised') || tr.error.includes('own version') ? 403 : 409, tr.error) }
-    if (input.action === 'approve' || input.action === 'request_changes') {
+    if (REVIEW.includes(input.action)) {
       if (!input.fingerprint || input.fingerprint !== v.fingerprint) throw new HttpError(409, 'This version changed since you opened it. Reload and review again.')
+      if (NEEDS_COMMENT.includes(input.action) && (input.comment ?? '').trim().length < 5) throw new HttpError(422, 'Say what should change (a short comment for the author).')
       await t.query('INSERT INTO portal.approvals (proposal_id, version, org_id, decision, approver, fingerprint, comment) VALUES ($1,$2,$3,$4,$5,$6,$7)',
-        [p.id, v.version, p.org_id, input.action === 'approve' ? 'approved' : 'changes_requested', a.principalId, v.fingerprint, input.comment?.slice(0, 1000) ?? null])
+        [p.id, v.version, p.org_id, DECISION[input.action], a.principalId, v.fingerprint, input.comment?.slice(0, 1000) ?? null])
       if (input.action === 'approve') {
         await t.query('UPDATE portal.proposal_versions SET approved = true WHERE proposal_id = $1 AND version = $2', [p.id, v.version])
         await t.query(`UPDATE portal.proposals SET status = 'approved', approved_version = $2, updated_at = now() WHERE id = $1`, [p.id, v.version])
@@ -211,8 +229,13 @@ export async function proposalAction(a: Actor, proposalId: string, input: { acti
         const tpl = await cfg.engagementTemplate('proposal-approved')
         if (tpl) await repo.engage(t, { orgId: p.org_id, journeyId: j.id, recipient: v.created_by, channel: 'portal', templateKey: tpl.key, purpose: tpl.purpose, status: 'delivered', subject: tpl.subject, body: fill(tpl.body, { version: String(v.version), objective: j.objective_text ?? j.objective_key }), dedupeKey: `proposal-approved:${p.id}:${v.version}` })
       } else {
-        await t.query(`UPDATE portal.proposals SET status = 'changes_requested', updated_at = now() WHERE id = $1`, [p.id])
-        await repo.event(t, a, p.org_id, j.id, 'proposal_changes_requested', { version: v.version })
+        // Returned for changes → the journey goes back to the draft stage; declined → back to the recommendation,
+        // from which a new draft can be prepared. Either way the author is told why (portal message).
+        const changes = input.action === 'request_changes'
+        await t.query(`UPDATE portal.proposals SET status = $2, updated_at = now() WHERE id = $1`, [p.id, DECISION[input.action]])
+        await repo.setStage(t, a, j, changes ? 'validate' : 'recommend', changes ? 'proposal_changes_requested' : 'proposal_rejected')
+        const tpl = await cfg.engagementTemplate(changes ? 'proposal-changes-requested' : 'proposal-declined')
+        if (tpl) await repo.engage(t, { orgId: p.org_id, journeyId: j.id, recipient: v.created_by, channel: 'portal', templateKey: tpl.key, purpose: tpl.purpose, status: 'delivered', subject: fill(tpl.subject, { objective: j.objective_text ?? j.objective_key }), body: fill(tpl.body, { version: String(v.version), comment: (input.comment ?? '').slice(0, 300) }), dedupeKey: `${tpl.key}:${p.id}:${v.version}` })
       }
     } else if (input.action === 'submit') {
       await t.query(`UPDATE portal.proposals SET status = 'in_review', updated_at = now() WHERE id = $1`, [p.id])
@@ -221,7 +244,9 @@ export async function proposalAction(a: Actor, proposalId: string, input: { acti
       if (d?.action.type === 'notify_reviewer' && d.action.templateKey) {
         const tpl = await cfg.engagementTemplate(d.action.templateKey)
         const approvers = (await t.query('SELECT * FROM portal.org_people($1, $2)', [p.org_id, 'approver'])).rows
-        for (const r of approvers) if (tpl) await repo.engage(t, { orgId: p.org_id, journeyId: j.id, recipient: r.principal_id, channel: 'internal', templateKey: tpl.key, ruleId: d.rule?.ruleId, ruleVersion: d.rule?.version, purpose: tpl.purpose, status: 'delivered', subject: fill(tpl.subject, { objective: j.objective_text ?? j.objective_key }), body: fill(tpl.body, { name: r.display_name, version: String(v.version) }), dedupeKey: `proposal-review-notify:${p.id}:${v.version}:${r.principal_id}` })
+        // One notification per submission: a version resubmitted after "changes requested" is a new review round.
+        const round = (await t.query('SELECT count(*)::int AS n FROM portal.approvals WHERE proposal_id = $1 AND version = $2', [p.id, v.version])).rows[0].n as number
+        for (const r of approvers) if (tpl) await repo.engage(t, { orgId: p.org_id, journeyId: j.id, recipient: r.principal_id, channel: 'internal', templateKey: tpl.key, ruleId: d.rule?.ruleId, ruleVersion: d.rule?.version, purpose: tpl.purpose, status: 'delivered', subject: fill(tpl.subject, { objective: j.objective_text ?? j.objective_key }), body: fill(tpl.body, { name: r.display_name, version: String(v.version) }), dedupeKey: `proposal-review-notify:${p.id}:${v.version}:r${round}:${r.principal_id}` })
       }
     } else if (input.action === 'revise') {
       const body = { ...v.body, ...(input.assumptions ? { assumptions: input.assumptions.map((s) => s.slice(0, 300)).slice(0, 20) } : {}), ...(input.exclusions ? { exclusions: input.exclusions.map((s) => s.slice(0, 300)).slice(0, 20) } : {}) }
@@ -236,6 +261,7 @@ export async function proposalAction(a: Actor, proposalId: string, input: { acti
       await seedDelivery(t, a, j)
     } else if (input.action === 'withdraw') {
       await t.query(`UPDATE portal.proposals SET status = 'withdrawn', updated_at = now() WHERE id = $1`, [p.id])
+      await repo.setStage(t, a, j, 'recommend', 'proposal_withdrawn')
     }
     await repo.audit(t, a, input.action, 'proposal', p.id, 'allowed', p.org_id)
     return { status: tr.to }
@@ -294,6 +320,7 @@ export async function recordOutcome(a: Actor, outcomeId: string, input: { actual
     await t.query('UPDATE portal.outcomes SET actual = $2, evidence = $3, updated_at = now() WHERE id = $1', [o.id, input.actual, JSON.stringify(ev)])
     const j = (await repo.getJourney(t, a, o.journey_id))!
     await repo.event(t, a, o.org_id, j.id, 'outcome_recorded', { outcome: o.id })
+    if (j.stage === 'deliver') await repo.setStage(t, a, j, 'measure', 'measurement_started') // first measured actual: the journey is now measured against its baseline
     await runDecision(t, a, 'outcome_recorded', { journey: j, slot: 'content' })
     return { ok: true }
   })

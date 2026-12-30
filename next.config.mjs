@@ -10,8 +10,9 @@ if (devPersonas === 'enabled' && prodEnv) {
   throw new Error('Refusing to build: PORTAL_DEV_PERSONAS=enabled is not allowed when PORTAL_ENV/VERCEL_ENV is production')
 }
 
-// Enforced CSP (the website's is report-only). 'unsafe-inline' scripts: Next.js inline bootstrap has no nonce here yet.
-const CSP = [
+// Static CSP for Payload's admin UI and REST API only (/admin, /api). Every portal page gets a per-request NONCE policy
+// without 'unsafe-inline' scripts from src/proxy.ts. Payload's admin is third-party code we do not control.
+const ADMIN_CSP = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${process.env.NODE_ENV === 'development' ? " 'unsafe-eval'" : ''}`,
   "style-src 'self' 'unsafe-inline'",
@@ -41,11 +42,17 @@ const nextConfig = {
         { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains' },
         { key: 'X-Frame-Options', value: 'DENY' },
         { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=(), payment=()' },
-        { key: 'Content-Security-Policy', value: CSP },
+        { key: 'Cross-Origin-Opener-Policy', value: 'same-origin' },
       ] },
+      { source: '/(admin|api)', headers: [{ key: 'Content-Security-Policy', value: ADMIN_CSP }] },
+      { source: '/(admin|api)/:path*', headers: [{ key: 'Content-Security-Policy', value: ADMIN_CSP }] },
       { source: '/(workspace|internal|portal-api)/:path*', headers: [{ key: 'Cache-Control', value: 'private, no-store' }, { key: 'X-Robots-Tag', value: 'noindex' }] },
     ]
   },
 }
 
-export default withPayload(nextConfig, { devBundleServerPackages: false })
+const config = withPayload(nextConfig, { devBundleServerPackages: false })
+// withPayload switches off the Turbopack server fast-refresh experiment, which only matters for `next dev`; in
+// production builds it only printed an "Experiments (use with caution)" notice in the CI build log.
+if (process.env.NODE_ENV === 'production' && config.experimental && 'turbopackServerFastRefresh' in config.experimental) delete config.experimental.turbopackServerFastRefresh
+export default config

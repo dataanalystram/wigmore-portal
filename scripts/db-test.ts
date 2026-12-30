@@ -12,6 +12,7 @@ import * as svc from '../src/portal/services'
 import { HttpError } from '../src/portal/services'
 import { payload, rules as publishedRules } from '../src/portal/config'
 import { executeOnce } from '../src/integration/local'
+import { fingerprint } from '../src/engine/commercial'
 import type { Actor } from '../src/portal/types'
 
 const owner = new pg.Pool({ connectionString: process.env.DATABASE_URI })
@@ -161,6 +162,31 @@ test('approval: database triggers refuse self-approval and status forgery even w
   const draftId = (await owner.query(`INSERT INTO portal.proposals (journey_id, org_id, status, created_by) VALUES ($1,$2,'draft',$3) RETURNING id`, [ids.theo, tail, actors.theo.principalId])).rows[0].id
   await assert.rejects(withActor(ctx, (t) => t.query(`UPDATE portal.proposals SET status = 'approved', approved_version = 1 WHERE id = $1`, [draftId]), app), /authorised approval/)
   await owner.query('DELETE FROM portal.proposals WHERE id = $1', [draftId])
+})
+
+test('review outcomes: decline needs a comment and a review row; declined and withdrawn proposals are terminal (migration 004)', async () => {
+  const tail = (await owner.query(`SELECT id FROM portal.organizations WHERE name = 'Tailspin Software'`)).rows[0].id
+  const mk = async () => {
+    const id = (await owner.query(`INSERT INTO portal.proposals (journey_id, org_id, status, created_by) VALUES ($1,$2,'in_review',$3) RETURNING id`, [ids.theo, tail, actors.theo.principalId])).rows[0].id
+    const body = { objective: 'DB test (fictional)', n: id }
+    await owner.query('INSERT INTO portal.proposal_versions (proposal_id, version, org_id, body, fingerprint, created_by) VALUES ($1,1,$2,$3,$4,$5)', [id, tail, body, fingerprint(body), actors.theo.principalId])
+    return { id, fp: fingerprint(body) }
+  }
+  const a = await mk(), b = await mk()
+  assert.equal(await status(svc.proposalAction(actors.avery, a.id, { action: 'reject', fingerprint: a.fp })), 422, 'a decline without a comment is refused')
+  assert.equal(await status(svc.proposalAction(actors.theo, a.id, { action: 'reject', fingerprint: a.fp, comment: 'author declining own proposal' })), 403, 'only an assigned approver can decline')
+  const r = await svc.proposalAction(actors.avery, a.id, { action: 'reject', fingerprint: a.fp, comment: 'Out of scope (DB test, fictional)' })
+  assert.equal(r.status, 'rejected')
+  assert.equal((await owner.query(`SELECT decision FROM portal.approvals WHERE proposal_id = $1`, [a.id])).rows[0].decision, 'rejected')
+  assert.equal(await status(svc.proposalAction(actors.theo, a.id, { action: 'submit' })), 409, 'a declined proposal cannot be resubmitted')
+  await assert.rejects(owner.query(`UPDATE portal.proposals SET status = 'draft' WHERE id = $1`, [a.id]), /cannot change any more/)
+  const ctx = { principalId: actors.theo.principalId, orgIds: actors.theo.orgIds, journeyIds: [] }
+  await assert.rejects(withActor(ctx, (t) => t.query(`UPDATE portal.proposals SET status = 'rejected' WHERE id = $1`, [b.id]), app), /review record/, 'status forgery to rejected without a review row')
+  await assert.rejects(withActor(ctx, (t) => t.query(`UPDATE portal.proposals SET status = 'changes_requested' WHERE id = $1`, [b.id]), app), /review record/, 'status forgery to changes_requested without a review row')
+  assert.equal((await svc.proposalAction(actors.theo, b.id, { action: 'withdraw' })).status, 'withdrawn')
+  await assert.rejects(owner.query(`UPDATE portal.proposals SET status = 'in_review' WHERE id = $1`, [b.id]), /cannot change any more/)
+  await owner.query('DELETE FROM portal.proposals WHERE id = ANY($1::uuid[])', [[a.id, b.id]])
+  await owner.query(`UPDATE portal.journeys SET stage = 'deliver' WHERE id = $1`, [ids.theo]) // reject/withdraw moved the seeded journey back; restore it
 })
 
 // ---------------- rule versioning, engagements, idempotency

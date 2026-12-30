@@ -228,7 +228,10 @@ main { min-height: calc(100vh - 60px); }
 .figure { font-size: var(--t-xl); font-weight: 600; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
 
 /* toast */
-.toast-region { position: fixed; right: var(--s-5); bottom: var(--s-5); z-index: 80; display: grid; gap: var(--s-2); }
+.toast-region { position: fixed; bottom: var(--s-5); z-index: 80; display: grid; gap: var(--s-2); justify-items: end; pointer-events: none;
+  /* anchored to the right edge of the 1200px content column (inside its gutter), not the viewport edge */
+  right: max(var(--s-5), calc((100vw - var(--container)) / 2 + var(--s-5))); }
+.toast-region > * { pointer-events: auto; }
 .toast { min-width: 260px; max-width: 360px; padding: 12px 16px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--bg-3); font-size: var(--t-sm); animation: toastIn var(--dur-base) var(--ease-out); }
 .toast.err { border-color: rgba(239, 107, 107, .5); }
 @keyframes toastIn { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
@@ -286,6 +289,68 @@ main { min-height: calc(100vh - 60px); }
 /* Design pass 1 (CI screenshots, run 52800889359) */
 .title-long { font-size: clamp(1.5rem, 2.4vw, 2rem); max-width: 34ch; line-height: 1.2; }
 .question legend { scroll-margin-top: 140px; } /* focus moves here; keep the progress bar clear of the sticky header */
-.rule-table th:nth-child(n+3), .rule-table td:nth-child(n+3) { width: 1%; white-space: nowrap; } /* priority, version, status, actions hug their content; rule and trigger share the rest */
+.rule-table th:nth-child(n+2), .rule-table td:nth-child(n+2) { width: 1%; white-space: nowrap; } /* priority, version, status, actions hug their content; the rule column takes the rest */
 .row-between > * { min-width: 0; }
 p, li, dd { overflow-wrap: anywhere; } /* long ids, rule keys and e-mail subjects never push the page sideways on mobile */
+
+/* Design pass 5 (open items from DESIGN-REVIEW pass 4) */
+/* landing: the hero's right column previews how the first question routes, from the live configuration */
+.hero-layout { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: var(--s-7); align-items: start; }
+.hero-layout .hero-preview { margin-top: var(--s-2); }
+.hero-preview { border: 1px solid var(--line-2); border-radius: 10px; background: rgba(15, 15, 15, .92); padding: var(--s-5); }
+.pv-head { display: flex; justify-content: space-between; align-items: center; gap: var(--s-3); margin-bottom: var(--s-3); }
+.hero-preview h2 { font-size: var(--t-lg); margin-bottom: var(--s-3); }
+.pv-q { font-size: var(--t-sm); color: var(--fg); padding-bottom: var(--s-3); border-bottom: 1px solid var(--line); }
+.pv-branches { list-style: none; }
+.pv-branches li { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: var(--s-3); padding: var(--s-3) 0; border-bottom: 1px dashed var(--line); font-size: var(--t-sm); }
+.pv-answer { color: var(--muted); position: relative; padding-left: 14px; }
+.pv-answer::before { content: ''; position: absolute; left: 0; top: .55em; width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--line-2); }
+.pv-route strong { display: block; font-weight: 500; line-height: 1.35; }
+.pv-route .xs { display: block; margin-top: 2px; line-height: 1.45; }
+.pv-link { display: inline-block; margin-top: var(--s-4); font-size: var(--t-sm); border-bottom: 1px solid var(--line-2); transition: border-color var(--dur-quick) var(--ease-out); }
+.pv-link:hover { border-color: var(--fg); }
+
+/* journey stage: shown once, as the stepper (no separate status chip) */
+.stages { list-style: none; display: flex; flex-wrap: wrap; gap: 6px var(--s-2); margin-top: var(--s-1); font-family: var(--mono); font-size: var(--t-xs); }
+.stages li { display: inline-flex; align-items: center; gap: 6px; color: var(--dim); }
+.stages li + li::before { content: '—'; color: var(--dim); order: -2; }
+.stages li[data-state='done'] { color: var(--muted); }
+.stages li[data-state='current'] { color: var(--fg); }
+.stages li[data-state='current']::after { content: ''; order: -1; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px rgba(79, 140, 255, .2); }
+.stages li[data-state='current'] + li::before, .stages li[data-state='next'] + li::before { color: var(--line-2); }
+
+/* journey tabs: fade + chevron where more tabs are off-screen */
+.tabs-wrap { position: relative; margin-bottom: var(--s-6); }
+.tabs-wrap .tabs { margin-bottom: 0; }
+.tabs-hint { display: none; }
+.tabs-wrap::before, .tabs-wrap::after { content: ''; position: absolute; top: 0; bottom: 1px; width: 40px; pointer-events: none; opacity: 0; transition: opacity var(--dur-quick) var(--ease-out); }
+.tabs-wrap::before { left: 0; background: linear-gradient(90deg, var(--bg), transparent); }
+.tabs-wrap::after { right: 0; background: linear-gradient(270deg, var(--bg) 35%, transparent); }
+.tabs-wrap[data-more-left='true']::before, .tabs-wrap[data-more-right='true']::after { opacity: 1; }
+.tabs-wrap[data-more-right='true'] .tabs-hint { display: grid; place-items: center; position: absolute; right: 0; top: 50%; transform: translateY(-50%); width: 20px; height: 20px; z-index: 1; color: var(--fg); font-size: 1rem; pointer-events: none; }
+
+/* rule console: the rule column carries name, id and trigger; actions never leave the table */
+.rule-name strong { display: block; font-weight: 500; line-height: 1.35; }
+.rule-meta { display: block; margin-top: 2px; font-size: var(--t-xs); color: var(--dim); overflow-wrap: anywhere; }
+.rule-meta .mono { font-size: .7rem; }
+.rule-actions { display: flex; gap: 4px; justify-content: flex-end; flex-wrap: wrap; }
+.rule-table td.rule-name { min-width: 220px; }
+
+/* outcome meter: target and baseline marks; a result beyond target extends the scale instead of clamping */
+.meter-track { overflow: visible; }
+.meter-track .meter-fill { position: absolute; top: 0; bottom: 0; border-radius: 4px; background: var(--ok); transition: width var(--dur-slow) var(--ease-out), left var(--dur-slow) var(--ease-out); }
+.meter-track .meter-fill.risk { background: var(--risk); }
+.meter-mark { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--fg); }
+.meter-mark.base { background: var(--dim); }
+.meter-scale .ok { color: var(--ok); }
+
+@media (max-width: 1100px) {
+  .hero-layout { grid-template-columns: minmax(0, 1fr); gap: var(--s-6); }
+  .hero-layout .hero-preview { max-width: 760px; margin-top: 0; }
+}
+@media (max-width: 720px) {
+  .hero-preview { display: none; } /* phones: the question itself stays the whole first screen */
+  .toast-region { left: var(--s-4); right: var(--s-4); justify-items: stretch; }
+  .toast { max-width: none; min-width: 0; }
+  .rule-table td.rule-name { min-width: 180px; }
+}

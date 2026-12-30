@@ -26,7 +26,7 @@ export default async function Internal() {
               <div key={o.id} className="panel" data-testid={`org-${o.name.split(' ')[0].toLowerCase()}`}>
                 <div className="panel-head"><h3>{o.name}</h3><span className="meta">{o.kind}{o.crm_id ? ` · ${o.crm_id}` : ''}</span></div>
                 <ul className="list">{h.journeys.filter((j) => j.org_id === o.id).map((j) => (
-                  <li key={j.id}><Link className="row-link" href={`/workspace/journeys/${j.id}`} data-testid={`internal-journey-${j.objective_key}`}><span><strong>{j.objective_text ?? j.objective_key}</strong><span className="xs muted" style={{ display: 'block' }}>updated {ago(j.updated_at)}</span></span><Status s={j.stage} /></Link></li>))}
+                  <li key={j.id}><Link className="row-link" href={`/workspace/journeys/${j.id}`} data-testid={`internal-journey-${j.id}`}><span><strong>{j.objective_text ?? j.objective_key}</strong><span className="xs muted" style={{ display: 'block' }}>updated {ago(j.updated_at)}</span></span><Status s={j.stage} /></Link></li>))}
                   {h.journeys.filter((j) => j.org_id === o.id).length === 0 && <li className="small muted">No journeys yet.</li>}</ul>
               </div>))}
           </section>

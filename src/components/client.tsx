@@ -1,7 +1,7 @@
 'use client'
 /** Client-side helpers: JSON POST, a loading-aware action button, toasts (role=status) and sign-out. */
 import { useRouter } from 'next/navigation'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 export async function postJSON<T = unknown>(url: string, body: unknown): Promise<{ ok: boolean; status: number; data: T & { error?: string; detail?: unknown } }> {
   const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), credentials: 'same-origin' })
@@ -51,4 +51,29 @@ export function ActionButton({ url, body, children, className = 'btn btn-primary
 export function SignOut() {
   const router = useRouter()
   return <button type="button" className="btn btn-ghost btn-sm" data-testid="sign-out" onClick={async () => { await postJSON('/auth/sign-out', {}); router.push('/'); router.refresh() }}>Sign out</button>
+}
+
+/**
+ * Horizontally scrolling tab strip with a visible hint on narrow screens: a fade and a chevron appear on the side that
+ * has more tabs, and the current tab is scrolled into view on load (design review: phones gave no sign of more tabs).
+ */
+export function ScrollTabs({ label, children }: { label: string; children: ReactNode }) {
+  const ref = useRef<HTMLElement>(null)
+  const [more, setMore] = useState({ left: false, right: false })
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const update = () => setMore({ left: el.scrollLeft > 2, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 2 })
+    const cur = el.querySelector<HTMLElement>('[aria-current="page"]') // scroll the strip only, never the page
+    if (cur && cur.offsetLeft + cur.offsetWidth > el.clientWidth) el.scrollLeft = cur.offsetLeft - 24
+    update()
+    el.addEventListener('scroll', update, { passive: true }); window.addEventListener('resize', update)
+    return () => { el.removeEventListener('scroll', update); window.removeEventListener('resize', update) }
+  }, [])
+  return (
+    <div className="tabs-wrap" data-more-left={more.left} data-more-right={more.right} data-testid="tabs-wrap">
+      <nav ref={ref} className="tabs" aria-label={label}>{children}</nav>
+      <span className="tabs-hint" aria-hidden="true">›</span>
+    </div>
+  )
 }

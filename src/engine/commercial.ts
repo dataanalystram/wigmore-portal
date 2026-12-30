@@ -1,14 +1,23 @@
 import { createHash } from 'node:crypto'
 
-/** Governed commercial workflow (prompt §16): Draft → Review → Authorised approval → Approved version. */
-export type ProposalStatus = 'draft' | 'in_review' | 'changes_requested' | 'approved' | 'accepted' | 'withdrawn'
-export type CommercialAction = 'submit' | 'approve' | 'request_changes' | 'revise' | 'accept' | 'withdraw'
+/**
+ * Governed commercial workflow (prompt §16): Draft → Review → Authorised approval → Approved version.
+ * Review has three outcomes: approve, return for changes (author revises → new version → resubmits) or decline
+ * (terminal for that proposal; a new draft can be prepared). docs/WORKFLOW.md §4 has the full state machine.
+ */
+export type ProposalStatus = 'draft' | 'in_review' | 'changes_requested' | 'approved' | 'accepted' | 'withdrawn' | 'rejected'
+export type CommercialAction = 'submit' | 'approve' | 'request_changes' | 'reject' | 'revise' | 'accept' | 'withdraw'
+/** Statuses after which a proposal never changes again; the journey may start a new draft after rejected/withdrawn. */
+export const TERMINAL: ProposalStatus[] = ['accepted', 'rejected', 'withdrawn']
+/** Review decisions that must carry a comment for the author. */
+export const NEEDS_COMMENT: CommercialAction[] = ['request_changes', 'reject']
 export type Capability = 'author' | 'approver' | 'customer'
 
 const T: Record<CommercialAction, { from: ProposalStatus[]; to: ProposalStatus; by: Capability[] }> = {
   submit: { from: ['draft', 'changes_requested'], to: 'in_review', by: ['author'] },
   approve: { from: ['in_review'], to: 'approved', by: ['approver'] },
   request_changes: { from: ['in_review'], to: 'changes_requested', by: ['approver'] },
+  reject: { from: ['in_review'], to: 'rejected', by: ['approver'] },
   revise: { from: ['changes_requested', 'draft'], to: 'draft', by: ['author'] },
   accept: { from: ['approved'], to: 'accepted', by: ['customer'] },
   withdraw: { from: ['draft', 'in_review', 'changes_requested'], to: 'withdrawn', by: ['author'] },
@@ -20,7 +29,7 @@ export function transition(status: ProposalStatus, action: CommercialAction, cap
   if (!t) return { ok: false, error: 'unknown action' }
   if (!t.from.includes(status)) return { ok: false, error: `cannot ${action} a proposal that is ${status}` }
   if (!t.by.some((c) => caps.includes(c))) return { ok: false, error: `not authorised to ${action}` }
-  if ((action === 'approve' || action === 'request_changes') && opts.isVersionAuthor) return { ok: false, error: 'an approver cannot review their own version' }
+  if ((action === 'approve' || action === 'request_changes' || action === 'reject') && opts.isVersionAuthor) return { ok: false, error: 'an approver cannot review their own version' }
   return { ok: true, to: t.to }
 }
 

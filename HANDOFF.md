@@ -15,7 +15,7 @@ Repo: https://github.com/dataanalystram/wigmore-portal (public), branch `main`. 
 2. Add an HTTP security-header check to CI.
 3. When deploying behind a proxy, set `PORTAL_TRUSTED_PROXY=enabled` only if that proxy overwrites `x-real-ip` or appends to `x-forwarded-for`.
 
-## Decisions to escalate (Requires Mark/Ram)
+## Decisions to escalate (Requires Mark or the product owner)
 - Keycloak realm and client `wigmore-portal`, with `portal-*` roles.
 - The ontology contract (Axiom, Neo4j).
 - The workflow runtime (LangGraph).

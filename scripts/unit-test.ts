@@ -5,8 +5,8 @@ import { evaluate, specificity } from '../src/engine/conditions'
 import { progress, step, summarize, validateAnswer, visibleQuestions } from '../src/engine/discovery'
 import { decide, eligibility, rank, NEUTRAL_DEFAULT, type Rule } from '../src/engine/decision'
 import { buildRoadmap, recommend, type Pathway } from '../src/engine/recommend'
-import { canonical, fingerprint, priceDraft, transition } from '../src/engine/commercial'
-import { isDelayed, outcomeProgress } from '../src/engine/outcomes'
+import { canonical, fingerprint, priceDraft, transition, TERMINAL, type CommercialAction, type ProposalStatus } from '../src/engine/commercial'
+import { isDelayed, outcomeProgress, outcomeScale } from '../src/engine/outcomes'
 import { safeParse, v, MAX_BODY_BYTES } from '../src/lib/validate'
 import { mapRoles } from '../src/auth/keycloak'
 import { classifyText } from '../src/integration/local'
@@ -172,6 +172,20 @@ test('commercial: unauthorised and invalid transitions refused', () => {
   assert.equal(transition('draft', 'approve', ['approver']).ok, false)
   assert.equal(transition('accepted', 'withdraw', ['author']).ok, false)
 })
+test('commercial: every state × action pair matches the documented state machine (docs/WORKFLOW.md §4)', () => {
+  const S: ProposalStatus[] = ['draft', 'in_review', 'changes_requested', 'approved', 'accepted', 'withdrawn', 'rejected']
+  const A: [CommercialAction, 'author' | 'approver' | 'customer'][] = [['submit', 'author'], ['approve', 'approver'], ['request_changes', 'approver'], ['reject', 'approver'], ['revise', 'author'], ['accept', 'customer'], ['withdraw', 'author']]
+  const allowed: Record<string, string> = { 'draft:submit': 'in_review', 'changes_requested:submit': 'in_review', 'in_review:approve': 'approved', 'in_review:request_changes': 'changes_requested', 'in_review:reject': 'rejected',
+    'draft:revise': 'draft', 'changes_requested:revise': 'draft', 'approved:accept': 'accepted', 'draft:withdraw': 'withdrawn', 'in_review:withdraw': 'withdrawn', 'changes_requested:withdraw': 'withdrawn' }
+  for (const st of S) for (const [ac, cap] of A) {
+    const r = transition(st, ac, [cap]); const want = allowed[`${st}:${ac}`]
+    if (want) assert.deepEqual(r, { ok: true, to: want }, `${st} --${ac}--> ${want}`)
+    else assert.equal(r.ok, false, `${st} --${ac}--> must be refused`)
+  }
+  for (const st of TERMINAL) for (const [ac, cap] of A) assert.equal(transition(st, ac, [cap]).ok, false, `terminal ${st} refuses ${ac}`)
+  assert.equal(transition('in_review', 'reject', ['author', 'customer']).ok, false, 'only approvers decline')
+  assert.equal(transition('in_review', 'reject', ['approver'], { isVersionAuthor: true }).ok, false, 'no declining your own version')
+})
 test('commercial: fingerprint is order-independent; pricing only for fictional packages', () => {
   assert.equal(fingerprint({ a: 1, b: [1, { c: 2, d: 3 }] }), fingerprint({ b: [1, { d: 3, c: 2 }], a: 1 }))
   assert.notEqual(fingerprint({ a: 1 }), fingerprint({ a: 2 }))
@@ -191,6 +205,16 @@ test('outcomes: not measured, on track, met, regressed, decreasing metric', () =
   assert.equal(dec.progress, 0.5); assert.equal(dec.status, 'on_track')
   assert.equal(isDelayed({ status: 'planned', due_date: '2000-01-01' }), true)
   assert.equal(isDelayed({ status: 'done', due_date: '2000-01-01' }), false)
+})
+
+test('outcomes: meter scale shows beyond-target and below-baseline results instead of clamping at 100 %', () => {
+  const beyond = outcomeScale({ baseline: 7, target: 30, actual: 89, direction: 'increase' })
+  assert.equal(beyond.exceeded, true); assert.ok(beyond.targetAt < 0.3 && beyond.targetAt > 0.27, `target marker at ${beyond.targetAt}`); assert.equal(beyond.actualAt, 1)
+  const met = outcomeScale({ baseline: 30, target: 20, actual: 20, direction: 'decrease' })
+  assert.equal(met.exceeded, false); assert.equal(met.targetAt, 1); assert.equal(met.actualAt, 1)
+  const worse = outcomeScale({ baseline: 86, target: 91, actual: 81, direction: 'increase' })
+  assert.equal(worse.belowBaseline, true); assert.equal(worse.actualAt, 0); assert.equal(worse.baselineAt, 0.5)
+  assert.equal(outcomeScale({ baseline: 1, target: 2, actual: null, direction: 'increase' }).actualAt, null)
 })
 
 // ---------- validator (API boundary)

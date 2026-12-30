@@ -1,8 +1,8 @@
 # Wigmore Portal: M0 pre-build checkpoint
 
-Status labels follow the site convention: **Confirmed** (Mark/Ram said it, or a test or the code proves it), **Proposal** (this build's choice, reversible), **Requires Mark** (open decision for an owner).
+Status labels follow the site convention: **Confirmed** (the workshop owner or the product owner said it, or a test or the code proves it), **Proposal** (this build's choice, reversible), **Requires Mark** (open decision for an owner).
 
-Inputs, in priority order: Ram's master build prompt (30 Dec 2026), the V3 planning board (18 tabs, read from the existing Wigmore website repo (private)), the distilled workshop / Dec 14 brainstorm / reference-doc notes, and the live website code (the existing Wigmore website repo (private), read-only).
+Inputs, in priority order: the product owner's master build prompt (30 Dec 2026), the V3 planning board (18 tabs, read from the existing Wigmore website repo (private)), the distilled workshop / Dec 14 brainstorm / reference-doc notes, and the live website code (the existing Wigmore website repo (private), read-only).
 
 The board is the reference design. Every place this build differs from it is listed in section 10.
 

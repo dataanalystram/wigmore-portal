@@ -31,7 +31,7 @@ Screenshots: the `evidence` artifact of run 52810235854 (62 PNGs), committed to 
 **Tests:** none (documentation).
 
 **Confidence and known limits:**
-- High for the reuse assessment, which comes from reading the code at 7247d7d.
+- High for the reuse assessment, which comes from reading the existing website's code (a read-only clone; that repository is private and is not named here).
 - Medium for the enterprise research: Trumpet and Oracle were not opened.
 - Galleries were verified, but only a few were browsed in depth.
 

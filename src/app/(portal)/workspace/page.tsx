@@ -18,6 +18,8 @@ export default async function Workspace() {
   const title = (k: string) => objs.find((x) => x.key === k)?.title ?? k
   const card = o.content && o.content.outcome !== 'default' && o.content.action.contentKey ? (await content([o.content.action.contentKey]))[0] : null
   const orgs = [...new Set(o.journeys.map((j) => j.org_name))]
+  const seen = new Map<string, number>() // unique test ids when one person sees two journeys with the same objective
+  const tid = (k: string) => { const n = seen.get(k) ?? 0; seen.set(k, n + 1); return n ? `journey-${k}-${n + 1}` : `journey-${k}` }
   return (
     <Shell actor={actor} current="/workspace">
       <div className="container page">
@@ -32,7 +34,7 @@ export default async function Workspace() {
               {o.journeys.length === 0 ? <Empty title="No objectives yet" testId="empty-journeys" action={<Link className="btn btn-primary" href="/#objectives">Choose a starting point</Link>}>Describe what you want to achieve and we will ask only what a recommendation needs. Nothing is shared with Wigmore until you ask for a proposal review.</Empty> : (
                 <ul className="list panel" data-testid="journey-list">
                   {o.journeys.map((j) => (
-                    <li key={j.id}><Link className="row-link" href={`/workspace/journeys/${j.id}`} data-testid={`journey-${j.objective_key}`}>
+                    <li key={j.id}><Link className="row-link" href={`/workspace/journeys/${j.id}`} data-testid={tid(j.objective_key)}>
                       <span><strong>{j.objective_text ?? title(j.objective_key)}</strong><span className="xs muted" style={{ display: 'block' }}>{title(j.objective_key)} · {j.org_name} · updated {ago(j.updated_at)}</span></span>
                       <Status s={j.stage} />
                     </Link></li>))}

@@ -26,21 +26,22 @@ export function ReviewForm({ proposalId, fingerprint }: { proposalId: string; fi
   const router = useRouter()
   const [comment, setComment] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
-  async function act(action: 'approve' | 'request_changes') {
-    if (action === 'request_changes' && comment.trim().length < 5) { toast('Say what should change (a short comment).', 'err'); return }
+  async function act(action: 'approve' | 'request_changes' | 'reject') {
+    if (action !== 'approve' && comment.trim().length < 5) { toast(action === 'reject' ? 'Say why this version is declined (a short comment).' : 'Say what should change (a short comment).', 'err'); return }
     setBusy(action)
     const r = await postJSON(`/portal-api/proposals/${proposalId}`, { action, fingerprint, comment: comment || undefined })
     setBusy(null)
     if (!r.ok) { toast(r.data.error ?? 'Not recorded', 'err'); return }
-    toast(action === 'approve' ? 'Version approved' : 'Changes requested'); router.refresh()
+    toast(action === 'approve' ? 'Version approved' : action === 'reject' ? 'Proposal declined' : 'Changes requested'); router.refresh()
   }
   return (
     <div className="stack-sm" data-testid="review-form">
-      <label htmlFor="review-comment" className="small muted">Comment for the author</label>
+      <label htmlFor="review-comment" className="small muted">Comment for the author (required to return or decline)</label>
       <textarea id="review-comment" className="textarea" rows={3} value={comment} onChange={(e) => setComment(e.target.value)} data-testid="review-comment" />
       <div className="row">
         <button type="button" className="btn btn-primary" onClick={() => act('approve')} data-loading={busy === 'approve'} data-testid="approve-proposal">Approve this version</button>
         <button type="button" className="btn btn-secondary" onClick={() => act('request_changes')} data-loading={busy === 'request_changes'} data-testid="request-changes">Request changes</button>
+        <button type="button" className="btn btn-danger" onClick={() => act('reject')} data-loading={busy === 'reject'} data-testid="reject-proposal">Decline</button>
       </div>
       <p className="xs dim mono">Fingerprint {fingerprint.slice(0, 16)}… · approval is recorded against this exact content</p>
     </div>

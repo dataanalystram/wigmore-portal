@@ -6,12 +6,12 @@ import { postJSON, toast } from './client'
 
 type R = { ruleId: string; name: string; version: number; status: string; trigger: string; priority: number; action: { type: string; label?: string }; channel: string }
 type Row = { id: number; draft: R; published: R | null; hasUnpublished: boolean }
-const PRESETS: Record<string, { label: string; trigger: string; ctx: Record<string, unknown>; answers: Record<string, unknown> }> = {
-  'returning-customer': { label: 'Returning customer, incomplete assessment', trigger: 'portal_visit', ctx: { roles: ['customer'], activeJourneys: 1, incompleteDiscovery: true, objectiveKeys: ['improve-education'] }, answers: {} },
-  'retention-customer': { label: 'Customer on a retention journey', trigger: 'portal_visit', ctx: { roles: ['customer'], activeJourneys: 1, incompleteDiscovery: false, objectiveKeys: ['reduce-churn'] }, answers: {} },
-  'prospect-first-visit': { label: 'Prospect, first visit', trigger: 'portal_visit', ctx: { roles: ['prospect'], activeJourneys: 0, objectiveKeys: [] }, answers: {} },
-  'skilljar-answer': { label: 'Answer saved: LMS = Skilljar', trigger: 'answer_saved', ctx: { roles: ['customer'] }, answers: { lms_status: { state: 'answered', value: 'skilljar' } } },
-  'unknown-lms': { label: 'Answer saved: LMS unknown', trigger: 'answer_saved', ctx: { roles: ['customer'] }, answers: { lms_status: { state: 'unknown', value: null } } },
+const PRESETS: Record<string, { label: string; detail: string; trigger: string; ctx: Record<string, unknown>; answers: Record<string, unknown> }> = {
+  'returning-customer': { label: 'Returning customer', detail: 'portal_visit · customer · one journey, assessment incomplete', trigger: 'portal_visit', ctx: { roles: ['customer'], activeJourneys: 1, incompleteDiscovery: true, objectiveKeys: ['improve-education'] }, answers: {} },
+  'retention-customer': { label: 'Retention customer', detail: 'portal_visit · customer · active reduce-churn journey', trigger: 'portal_visit', ctx: { roles: ['customer'], activeJourneys: 1, incompleteDiscovery: false, objectiveKeys: ['reduce-churn'] }, answers: {} },
+  'prospect-first-visit': { label: 'Prospect, first visit', detail: 'portal_visit · prospect · no journeys yet', trigger: 'portal_visit', ctx: { roles: ['prospect'], activeJourneys: 0, objectiveKeys: [] }, answers: {} },
+  'skilljar-answer': { label: 'LMS answer: Skilljar', detail: 'answer_saved · lms_status = skilljar', trigger: 'answer_saved', ctx: { roles: ['customer'] }, answers: { lms_status: { state: 'answered', value: 'skilljar' } } },
+  'unknown-lms': { label: 'LMS answer: unknown', detail: 'answer_saved · lms_status unknown (fallback path)', trigger: 'answer_saved', ctx: { roles: ['customer'] }, answers: { lms_status: { state: 'unknown', value: null } } },
 }
 
 export function RuleConsole({ rows }: { rows: Row[] }) {
@@ -34,15 +34,14 @@ export function RuleConsole({ rows }: { rows: Row[] }) {
   return (
     <div className="split">
       <section className="panel table-wrap" tabIndex={0} role="region" aria-label="Personalisation rules table">
-        <table className="table rule-table" data-testid="rule-table"><thead><tr><th>Rule</th><th>Trigger</th><th>Priority</th><th>Published</th><th>Status</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>
+        <table className="table rule-table" data-testid="rule-table"><thead><tr><th>Rule · trigger</th><th>Priority</th><th>Published</th><th>Status</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>
           {rows.map(({ draft: d, published: p, hasUnpublished }) => (
             <tr key={d.ruleId} data-testid={`rule-${d.ruleId}`}>
-              <td><strong style={{ fontWeight: 500 }}>{d.name}</strong><span className="xs dim mono" style={{ display: 'block' }}>{d.ruleId}</span></td>
-              <td className="mono xs">{d.trigger}</td>
+              <td className="rule-name" data-testid={`rule-name-${d.ruleId}`}><strong>{d.name}</strong><span className="rule-meta"><span className="mono">{d.ruleId}</span> · <span className="mono">{d.trigger}</span></span></td>
               <td><PriorityEdit value={d.priority} onSave={(n) => act(d.ruleId, { action: 'save_draft', priority: n }, 'Saved as draft: simulate, then publish')} testId={`priority-${d.ruleId}`} /></td>
               <td className="num">{p ? `v${p.version}` : '—'}</td>
               <td><span className={`status ${d.status === 'disabled' ? 'st-risk' : hasUnpublished ? 'st-warn' : 'st-ok'}`} data-testid={`rule-status-${d.ruleId}`}>{d.status === 'disabled' ? 'Disabled' : hasUnpublished ? 'Draft changes' : 'Published'}</span></td>
-              <td><div className="row" style={{ gap: 4, justifyContent: 'flex-end' }}>
+              <td><div className="rule-actions">
                 {hasUnpublished && <button className="btn btn-primary btn-sm" data-testid={`publish-${d.ruleId}`} data-loading={busy === `${d.ruleId}:publish`} onClick={() => act(d.ruleId, { action: 'publish' }, 'Published as a new version')}>Publish</button>}
                 {d.status !== 'disabled' && p && <button className="btn btn-ghost btn-sm" data-testid={`disable-${d.ruleId}`} onClick={() => act(d.ruleId, { action: 'disable' }, 'Rule disabled')}>Disable</button>}
                 {d.status === 'disabled' && <button className="btn btn-ghost btn-sm" data-testid={`enable-${d.ruleId}`} onClick={() => act(d.ruleId, { action: 'enable' }, 'Rule enabled')}>Enable</button>}
@@ -54,7 +53,8 @@ export function RuleConsole({ rows }: { rows: Row[] }) {
       <aside className="stack">
         <section className="panel panel-pad stack-sm" data-testid="simulator"><p className="eyebrow">Simulate · synthetic context only</p>
           <label htmlFor="preset" className="small muted">Scenario</label>
-          <select id="preset" className="select" value={preset} onChange={(e) => setPreset(e.target.value)} data-testid="sim-preset">{Object.entries(PRESETS).map(([k, p]) => <option key={k} value={k}>{p.label}</option>)}</select>
+          <select id="preset" className="select" value={preset} onChange={(e) => setPreset(e.target.value)} data-testid="sim-preset" aria-describedby="preset-detail">{Object.entries(PRESETS).map(([k, p]) => <option key={k} value={k}>{p.label}</option>)}</select>
+          <p id="preset-detail" className="xs dim mono" data-testid="sim-preset-detail">{PRESETS[preset].detail}</p>
           <label className="row small"><input type="checkbox" checked={drafts} onChange={(e) => setDrafts(e.target.checked)} data-testid="sim-drafts" /> Include unpublished drafts</label>
           <button className="btn btn-primary btn-sm" onClick={run} data-loading={busy === 'sim'} data-testid="sim-run">Run simulation</button>
         </section>

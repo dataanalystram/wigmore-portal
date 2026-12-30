@@ -20,6 +20,19 @@ const axeReport = []
 const idReport = []
 const future = new Date(Date.now() + 120 * 86400000).toISOString().slice(0, 10)
 
+// Every page of every context reports its console errors and uncaught exceptions (prompt §22; CSP violations,
+// hydration errors and client crashes all surface here). "Failed to load resource … 4xx" lines are the browser's own
+// log of HTTP answers the negative tests ask for on purpose (404 not-available pages, 403/409/422 refusals); they
+// are recorded and counted, never failed on. Anything else fails the final "Console" check.
+const consoleLog = []
+const EXPECTED_4XX = /^Failed to load resource: the server responded with a status of 4\d\d/
+function watch(page) {
+  page.on('console', (m) => { if (m.type() === 'error') consoleLog.push({ url: page.url(), text: m.text().slice(0, 400) }) })
+  page.on('pageerror', (e) => consoleLog.push({ url: page.url(), text: `uncaught: ${String(e?.message ?? e).slice(0, 400)}` }))
+}
+const newContext = browser.newContext.bind(browser)
+browser.newContext = async (o) => { const c = await newContext(o); c.on('page', watch); return c }
+
 async function t(name, fn) {
   const started = Date.now()
   try { await fn(); results.push({ name, ok: true, ms: Date.now() - started }); console.log(`  ok   ${name}`) }
@@ -74,7 +87,10 @@ async function complete(page) {
   await page.waitForSelector('[data-testid="recommendation"]', { timeout: 20000 })
   return page.locator('[data-testid="recommendation"]').getAttribute('data-pathway')
 }
-const shot = (page, name, full = false) => page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: full, animations: 'disabled' })
+const shot = async (page, name, full = false) => {
+  if (full) await page.evaluate(() => window.scrollTo(0, 0)) // a full-page capture taken mid-scroll drew the sticky header half-way down
+  await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: full, animations: 'disabled' })
+}
 
 console.log(`E2E against ${BASE}`)
 
@@ -580,6 +596,200 @@ await t('Keyboard only: answer a question, move through the runner and reach eve
   await m.ctx.close()
 })
 
+// ============ End-to-end workflow (docs/WORKFLOW.md): one continuous journey per objective family on the same
+// engine, through every journey stage and every proposal transition: objective → discovery → summary →
+// recommendation → roadmap → governed draft → review (approve / return for changes / decline / withdraw) →
+// acceptance → delivery → outcome measurement. Customer Sam (Contoso) authors, approver Avery reviews, consultant
+// Cora delivers. All data fictional.
+const stageOf = async (id) => (await db.query('SELECT stage FROM portal.journeys WHERE id = $1', [id])).rows[0]?.stage
+const latestProposal = async (id) => (await db.query('SELECT * FROM portal.proposals WHERE journey_id = $1 ORDER BY created_at DESC LIMIT 1', [id])).rows[0]
+const until = async (fn, msg, ms = 15000) => { const end = Date.now() + ms; for (;;) { const v = await fn(); if (v) return v; if (Date.now() > end) throw new Error(`timed out: ${msg}`); await new Promise((r) => setTimeout(r, 250)) } }
+const refuses = async (ctx, body, pid, want) => { const r = await ctx.request.post(`/portal-api/proposals/${pid}`, { headers: { origin: BASE, 'content-type': 'application/json' }, data: body }); expect(r.status() === want, `${body.action} on ${pid.slice(0, 8)} → ${r.status()} (want ${want})`) }
+const FAMILIES = [
+  { family: 'education', objective: 'improve-onboarding', pathway: 'edu-new-academy', actual: 22, steps: ['submit', 'approve'],
+    answers: { lms_status: 'none', training_today: ['csm_led'], audiences: ['customers'], content_readiness: 'ready', learner_volume: { kind: 'number', value: 800 }, success_metric: 'onboarding_days', baseline: { kind: 'number', value: 30 }, target: { kind: 'number', value: 20 }, blockers: 'unknown', target_date: { kind: 'date', value: future } } },
+  { family: 'migration', objective: 'migrate-platform', pathway: 'cs-migration-gainsight', actual: 99, steps: ['submit', 'changes', 'revise', 'submit', 'approve'], shot: '16-proposal-returned-for-changes',
+    answers: { current_platform: 'churnzero', destination: 'gainsight', data_objects: ['accounts', 'contacts'], history_years: { kind: 'number', value: 3 }, workflow_complexity: 'simple', integrations: ['hubspot'], migration_readiness: 'ready', success_metric: 'reconciliation_pct', baseline: { kind: 'number', value: 0 }, target: { kind: 'number', value: 99 }, blockers: 'unknown', target_date: { kind: 'date', value: future } } },
+  { family: 'retention', objective: 'reduce-churn', pathway: 'retention-health', actual: 93, exceeded: true, steps: ['submit', 'reject', 'new', 'submit', 'withdraw', 'new', 'submit', 'approve'], shot: '17-proposal-declined',
+    answers: { churn_rate: { kind: 'number', value: 12 }, segments: ['smb'], visibility: 'none', adoption_signals: ['usage'], evidence_readiness: 'ready', improvement: ['alerts'], success_metric: 'grr_pct', baseline: { kind: 'number', value: 85 }, target: { kind: 'number', value: 90 }, blockers: 'unknown', target_date: { kind: 'date', value: future } } },
+  { family: 'general', objective: 'reduce-cost', pathway: 'general-consultant', actual: 12, steps: ['withdraw', 'new', 'submit', 'changes', 'submit', 'approve'],
+    answers: { goal_type: 'cost', systems: ['crm', 'cs'], success_metric: 'hours_saved', baseline: { kind: 'number', value: 10 }, target: { kind: 'number', value: 20 }, blockers: 'unknown', target_date: { kind: 'date', value: future } } },
+]
+const workflowEvidence = []
+for (const F of FAMILIES) {
+  await t(`Workflow ${F.family}: ${F.objective} objective → discovery → recommendation → roadmap → ${F.steps.join(' → ')} → accept → deliver → measure`, async () => {
+    const trail = []
+    const s = await as('sam')
+    // 1 objective entry (product-neutral starting point) → journey created in stage discover
+    await s.page.goto(`/explore/${F.objective}`); await s.page.click(`[data-testid="start-${F.objective}"]`); await s.page.waitForURL('**/discover')
+    const id = s.page.url().split('/journeys/')[1].split('/')[0]
+    trail.push(await stageOf(id))
+    // 2 adaptive discovery (branch answers) → 3 summary → recommendation (stage recommend) with roadmap
+    await runDiscovery(s.page, F.answers)
+    expect(await complete(s.page) === F.pathway, `${F.family}: pathway ${F.pathway}`)
+    trail.push(await stageOf(id))
+    const chip = await s.page.locator('[data-testid="evidence-confidence"]').textContent()
+    expect(chip.startsWith('Evidence') && !/on track/i.test(chip), `recommendation chip says what it measures (got "${chip}")`)
+    await s.page.click('[data-testid="tab-summary"]'); await s.page.waitForSelector('[data-testid="summary"]')
+    await s.page.click('[data-testid="tab-roadmap"]'); await s.page.waitForSelector('[data-testid="roadmap"]')
+    await s.page.click('[data-testid="tab-recommendation"]'); await s.page.click('[data-testid="create-proposal"]')
+    await s.page.waitForSelector('[data-testid="proposal"][data-status="draft"]', { timeout: 20000 })
+    trail.push(await stageOf(id))
+    // One status per object: the journey stage appears once (stepper), the proposal carries its own single chip.
+    expect(await s.page.locator('.page-head .status').count() === 0, 'no status chip in the journey header')
+    expect((await s.page.locator('[data-testid="journey-stage"]').textContent()).includes('Draft proposal'), 'stage stepper marks Draft proposal')
+    expect(await s.page.locator('[data-testid="proposal"] .status').count() === 1, 'exactly one status chip on the proposal')
+    let pid = (await latestProposal(id)).id
+    const proposals = [pid]
+    const submits = {}
+    const tabProposal = async () => { await s.page.goto(`/workspace/journeys/${id}?tab=proposal`); await s.page.waitForSelector('[data-testid="proposal"]') }
+    const review = async (kind) => {
+      const av = await as('avery'); await av.page.goto('/internal/approvals'); await av.page.click(`[data-testid="review-${pid}"]`); await av.page.waitForSelector('[data-testid="review-form"]')
+      if (kind === 'approve') { await av.page.fill('[data-testid="review-comment"]', 'Scope matches discovery; demo pricing only.'); await av.page.click('[data-testid="approve-proposal"]'); await av.page.waitForSelector('[data-testid="approved-version"]', { timeout: 15000 }) }
+      else {
+        const btn = kind === 'reject' ? 'reject-proposal' : 'request-changes'
+        await av.page.click(`[data-testid="${btn}"]`); await av.page.waitForSelector('.toast.err') // no comment → refused before any request
+        expect(await av.page.locator('[data-testid="proposal"]').getAttribute('data-status') === 'in_review', `${kind} without a comment changes nothing`)
+        const api = await av.api(`/portal-api/proposals/${pid}`, { action: kind === 'reject' ? 'reject' : 'request_changes', fingerprint: (await db.query('SELECT v.fingerprint FROM portal.proposal_versions v JOIN portal.proposals p ON p.id = v.proposal_id AND v.version = p.current_version WHERE p.id = $1', [pid])).rows[0].fingerprint })
+        expect(api.status() === 422, `server also refuses a ${kind} without a comment (got ${api.status()})`)
+        await av.page.fill('[data-testid="review-comment"]', kind === 'reject' ? 'Out of scope for this quarter; prepare a smaller first phase.' : 'Split the integration work into its own milestone.')
+        await av.page.click(`[data-testid="${btn}"]`); await av.page.waitForSelector(`[data-testid="proposal"][data-status="${kind === 'reject' ? 'rejected' : 'changes_requested'}"]`, { timeout: 15000 })
+      }
+      await av.ctx.close()
+    }
+    for (const step of F.steps) {
+      if (step === 'submit') {
+        await tabProposal(); await s.page.click('[data-testid="submit-proposal"]'); await s.page.waitForSelector('[data-testid="proposal"][data-status="in_review"]', { timeout: 15000 })
+        submits[pid] = (submits[pid] ?? 0) + 1 // every submission, including a resubmission of the same version, notifies the approver once
+        const n = (await db.query(`SELECT count(*)::int n FROM portal.engagements e JOIN portal.principals p ON p.id = e.recipient WHERE p.subject = 'dev:avery' AND e.dedupe_key LIKE $1`, [`proposal-review-notify:${pid}:%`])).rows[0].n
+        expect(n === submits[pid], `assigned approver notified once per submission (${n} notifications, ${submits[pid]} submissions)`)
+      } else if (step === 'approve') await review('approve')
+      else if (step === 'changes' || step === 'reject') {
+        await review(step)
+        await tabProposal(); await s.page.waitForSelector('[data-testid="review-outcome"]')
+        expect((await db.query('SELECT count(*)::int n FROM portal.engagements WHERE journey_id = $1 AND template_key = $2', [id, step === 'reject' ? 'proposal-declined' : 'proposal-changes-requested'])).rows[0].n >= 1, 'author told why (portal message)')
+        if (F.shot) await shot(s.page, F.shot, true)
+        if (step === 'reject') {
+          await refuses(s.ctx, { action: 'submit' }, pid, 409); await refuses(s.ctx, { action: 'accept' }, pid, 409); await refuses(s.ctx, { action: 'revise', assumptions: ['x'] }, pid, 409)
+          const forged = await db.query(`UPDATE portal.proposals SET status = 'draft' WHERE id = $1`, [pid]).then(() => 'updated', (e) => e.message)
+          expect(/cannot change any more/.test(forged), `declined proposal is terminal even for the database owner (${forged})`)
+        }
+      } else if (step === 'revise') {
+        const before = (await db.query('SELECT version, body, fingerprint FROM portal.proposal_versions WHERE proposal_id = $1 ORDER BY version DESC LIMIT 1', [pid])).rows[0]
+        await tabProposal(); await s.page.fill('[data-testid="assumptions-input"]', 'Integration work is a separate milestone\nCustomer provides read access to the source system')
+        await s.page.click('[data-testid="save-revision"]')
+        await until(async () => (await latestProposal(id)).current_version === before.version + 1, 'new version created')
+        const after = (await db.query('SELECT body, fingerprint, approved FROM portal.proposal_versions WHERE proposal_id = $1 AND version = $2', [pid, before.version])).rows[0]
+        expect(after.fingerprint === before.fingerprint && JSON.stringify(after.body) === JSON.stringify(before.body) && after.approved === false, `v${before.version} kept unchanged after the revision`)
+        const tamper = await db.query(`UPDATE portal.proposal_versions SET body = body || '{"x":1}'::jsonb WHERE proposal_id = $1 AND version = $2`, [pid, before.version]).then(() => 'updated', (e) => e.message)
+        expect(/immutable/.test(tamper), `reviewed v${before.version} cannot be edited even by the database owner (${tamper})`)
+        await s.page.waitForSelector('[data-testid="proposal"][data-status="draft"]')
+        expect((await s.page.locator('[data-testid="proposal"] h2').textContent()).includes(`version ${before.version + 1}`), 'proposal shows the new version')
+      } else if (step === 'withdraw') {
+        await tabProposal(); s.page.once('dialog', (d) => d.accept()); await s.page.click('[data-testid="withdraw-proposal"]')
+        await s.page.waitForSelector('[data-testid="proposal"][data-status="withdrawn"]', { timeout: 15000 })
+        await refuses(s.ctx, { action: 'submit' }, pid, 409)
+      } else if (step === 'new') {
+        await tabProposal(); await s.page.click('[data-testid="create-proposal"]')
+        const np = await until(async () => { const p = await latestProposal(id); return p.id !== pid ? p : null }, 'new draft proposal')
+        expect(np.current_version === 1 && np.status === 'draft', 'a new draft starts at version 1')
+        expect((await db.query('SELECT status FROM portal.proposals WHERE id = $1', [pid])).rows[0].status.match(/rejected|withdrawn/), 'the closed proposal stays closed')
+        pid = np.id; proposals.push(pid); await s.page.waitForSelector('[data-testid="proposal"][data-status="draft"]')
+      }
+      trail.push(`${step}:${(await latestProposal(id)).status}/${await stageOf(id)}`)
+    }
+    // Hand-off back to the customer: the next-action rule surfaces the approved version for acceptance.
+    await s.page.goto('/workspace')
+    expect(await s.page.locator('[data-testid="next-action"]').getAttribute('data-rule') === 'proposal-approved-accept', 'acceptance next action for the customer')
+    expect((await s.page.locator('[data-testid="next-action-link"]').getAttribute('href')).includes(id), 'next action links to this journey')
+    await s.page.click('[data-testid="next-action-link"]'); await s.page.waitForSelector('[data-testid="accept-proposal"]')
+    await s.page.click('[data-testid="accept-proposal"]'); await s.page.waitForSelector('[data-testid="proposal"][data-status="accepted"]', { timeout: 15000 })
+    await refuses(s.ctx, { action: 'withdraw' }, pid, 409)
+    trail.push(await stageOf(id))
+    const ms = (await db.query('SELECT id FROM portal.milestones WHERE journey_id = $1 ORDER BY sort', [id])).rows
+    const oc = (await db.query('SELECT id FROM portal.outcomes WHERE journey_id = $1', [id])).rows[0]?.id
+    expect(ms.length >= 1 && oc, `delivery set up: ${ms.length} milestones, outcome ${oc ? 'defined' : 'missing'}`)
+    // Delivery: the delegated consultant completes the first milestone.
+    const c = await as('cora'); await c.page.goto(`/workspace/journeys/${id}?tab=delivery`); await c.page.click(`[data-testid="ms-done-${ms[0].id}"]`)
+    await until(async () => (await db.query('SELECT status FROM portal.milestones WHERE id = $1', [ms[0].id])).rows[0].status === 'done', 'milestone done'); await c.ctx.close()
+    // Measurement: the customer records the measured actual with its evidence → stage measure.
+    await s.page.goto(`/workspace/journeys/${id}?tab=delivery`)
+    await s.page.fill(`[data-testid="outcome-actual-${oc}"]`, String(F.actual)); await s.page.fill(`[data-testid="outcome-evidence-${oc}"]`, 'Pilot measurement export (demo data)')
+    await s.page.click(`[data-testid="record-outcome-${oc}"]`)
+    await until(async () => (await stageOf(id)) === 'measure', 'journey reaches measure')
+    await s.page.reload(); await s.page.waitForSelector(`[data-testid="outcome-meter-${oc}"]`)
+    expect((await s.page.locator('[data-testid="journey-stage"]').textContent()).startsWith('Measure'), 'stepper shows Measure')
+    expect(await s.page.locator(`[data-testid="outcome-meter-${oc}"]`).getAttribute('data-exceeded') === String(!!F.exceeded), `meter beyond-target flag is ${!!F.exceeded}`)
+    if (F.exceeded) {
+      const left = parseFloat(await s.page.locator(`[data-testid="outcome-meter-${oc}-target"]`).evaluate((e) => e.style.left))
+      expect(left > 0 && left < 100, `target mark sits inside the track when the actual is beyond target (left ${left}%)`)
+      expect((await s.page.locator(`[data-testid="outcome-status-${oc}"]`).textContent()) === 'Target exceeded', 'status says target exceeded')
+      await shot(s.page, '18-delivery-beyond-target', true)
+    }
+    trail.push(await stageOf(id))
+    // The trail in the database: events in order, decision log entries, audit rows.
+    const events = (await db.query('SELECT event FROM portal.journey_events WHERE journey_id = $1 ORDER BY at, id', [id])).rows.map((r) => r.event)
+    const want = ['journey_started', 'discovery_completed', 'proposal_drafted', 'proposal_submitted', 'proposal_approved', 'proposal_accepted', 'milestone_done', 'outcome_recorded', 'measurement_started']
+    let k = 0; for (const e of events) if (e === want[k]) k++
+    expect(k === want.length, `events in order (${want.slice(k).join(', ')} missing) from: ${events.filter((e) => e !== 'answer_saved').join(' → ')}`)
+    const EV = { changes: 'proposal_changes_requested', reject: 'proposal_rejected', withdraw: 'proposal_withdrawn', revise: 'proposal_revised' }
+    for (const st of F.steps) if (EV[st]) expect(events.includes(EV[st]), `${st} recorded as event ${EV[st]}`)
+    const rules = (await db.query('SELECT DISTINCT rule_id FROM portal.decision_logs WHERE journey_id = $1 AND rule_id IS NOT NULL', [id])).rows.map((r) => r.rule_id)
+    expect(rules.includes('discovery-complete-recommend') && rules.includes('proposal-review-notify'), `decisions logged with rule ids (${rules.join(', ')})`)
+    const audited = (await db.query(`SELECT count(*)::int n FROM portal.audit_events WHERE resource = 'proposal' AND resource_id = ANY($1::text[]) AND result = 'allowed'`, [proposals])).rows[0].n
+    expect(audited >= F.steps.filter((x) => x !== 'new').length + 1, `proposal actions audited (${audited})`)
+    await s.page.goto('/workspace')
+    expect((await s.page.locator(`[data-testid="journey-list"] a[href="/workspace/journeys/${id}"] .status`).textContent()).includes('Measure'), 'overview shows the journey in Measure')
+    workflowEvidence.push({ family: F.family, objective: F.objective, journey: id, pathway: F.pathway, proposals: proposals.length, trail, events: events.filter((e) => e !== 'answer_saved') })
+    console.log(`       ${F.family}: ${trail.join(' → ')}`)
+    await s.ctx.close()
+  })
+}
+
+// ============ Design review fixes (DESIGN-REVIEW pass 5), asserted rather than eyeballed
+await t('Design: hero preview fills the right column; toasts sit in the content column; rule name column; simulator label; tab hint; outcome beyond target', async () => {
+  const anon = await browser.newContext({ baseURL: BASE, viewport: { width: 1440, height: 900 } }); const lp = await anon.newPage(); await lp.goto('/')
+  const box = await lp.locator('[data-testid="pathway-preview"]').boundingBox()
+  expect(box && box.x > 720 && box.x + box.width <= (1440 + 1200) / 2 + 1, `preview in the right half of the content column (${JSON.stringify(box)})`)
+  const branchTitle = (await db.query(`SELECT title FROM pathways WHERE key = 'edu-new-academy' LIMIT 1`).catch(() => ({ rows: [] }))).rows[0]?.title ?? 'Launch a customer academy on Skilljar'
+  expect((await lp.locator('[data-testid="preview-branch-none"]').textContent()).includes(branchTitle), 'preview routes "No, not yet" to the configured pathway')
+  await shot(lp, '19-landing-hero-preview'); await anon.close()
+  const s = await as('sam'); await s.page.goto('/workspace/account'); await s.page.click('[data-testid="pref-service-email"]')
+  const tb = await s.page.locator('.toast').first().boundingBox(); const right = (1440 + 1200) / 2
+  expect(tb && tb.x + tb.width <= right + 1 && tb.x + tb.width >= right - 48, `toast right edge ${tb && Math.round(tb.x + tb.width)} within the content column (≤ ${right})`)
+  await s.page.click('[data-testid="pref-service-email"]'); await s.ctx.close() // restore the preference
+  const sm = await as('sam', { viewport: { width: 390, height: 844 } }); await sm.page.goto('/workspace/account'); await sm.page.click('[data-testid="pref-service-email"]')
+  const mb = await sm.page.locator('.toast').first().boundingBox()
+  expect(mb && mb.x >= 0 && mb.x + mb.width <= 390, `mobile toast inside the viewport (${JSON.stringify(mb)})`)
+  await sm.page.click('[data-testid="pref-service-email"]')
+  const samJ = await jid('Contoso Analytics', 'improve-education')
+  await sm.page.goto(`/workspace/journeys/${samJ}`); await sm.page.waitForSelector('[data-testid="tabs-wrap"]')
+  await sm.page.waitForFunction(() => document.querySelector('[data-testid="tabs-wrap"]')?.getAttribute('data-more-right') === 'true', null, { timeout: 5000 })
+  const fade = await sm.page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="tabs-wrap"]'), '::after').opacity)
+  expect(fade === '1', `right-edge fade visible while more tabs are off-screen (opacity ${fade})`)
+  await shot(sm.page, '20-journey-tabs-mobile-hint')
+  await sm.page.evaluate(() => { const n = document.querySelector('[data-testid="tabs-wrap"] .tabs'); n.scrollLeft = n.scrollWidth })
+  await sm.page.waitForFunction(() => { const w = document.querySelector('[data-testid="tabs-wrap"]'); return w?.getAttribute('data-more-right') === 'false' && w?.getAttribute('data-more-left') === 'true' }, null, { timeout: 5000 })
+  await sm.ctx.close()
+  const e = await as('ezra'); await e.page.goto('/internal/rules')
+  const w = await e.page.locator('[data-testid="rule-name-resume-assessment"]').evaluate((el) => el.getBoundingClientRect().width)
+  expect(w >= 200, `rule name column ${Math.round(w)}px wide (≥ 200)`)
+  const hidden = await e.page.locator('[data-testid="rule-table"]').evaluate((tb) => { const wrap = tb.closest('.table-wrap'); return wrap.scrollWidth - wrap.clientWidth })
+  expect(hidden <= 1, `rule table fits its panel at 1440 (${hidden}px hidden; actions stay visible)`)
+  const fits = await e.page.locator('[data-testid="sim-preset"]').evaluate((sel) => { const cs = getComputedStyle(sel); const cx = document.createElement('canvas').getContext('2d'); cx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`
+    const room = sel.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 20; return [...sel.options].map((o) => [o.text, Math.ceil(cx.measureText(o.text).width), Math.floor(room)]).filter(([, need, have]) => need > have) })
+  expect(fits.length === 0, `simulator options fit the select: ${JSON.stringify(fits)}`)
+  await shot(e.page, '21-rule-console'); await e.ctx.close()
+  const th = await as('theo'); const theoJ = await jid('Tailspin Software', 'reduce-churn')
+  const oc = (await db.query(`SELECT id FROM portal.outcomes WHERE journey_id = $1 AND metric = 'Days of warning before a churn risk'`, [theoJ])).rows[0]?.id
+  expect(oc, 'seeded outcome (baseline 7 days, target 30 days)')
+  expect((await th.api(`/portal-api/outcomes/${oc}`, { actual: 89, evidence: 'Renewal report Q4 (demo data)' })).ok(), 'record 89 days against a 30-day target')
+  await th.page.goto(`/workspace/journeys/${theoJ}?tab=delivery`); await th.page.waitForSelector(`[data-testid="outcome-meter-${oc}"]`)
+  expect((await th.page.locator(`[data-testid="outcome-status-${oc}"]`).textContent()) === 'Target exceeded', 'status says target exceeded, not just met')
+  expect(await th.page.locator(`[data-testid="outcome-meter-${oc}"]`).getAttribute('data-exceeded') === 'true', 'beyond-target meter flagged')
+  await th.ctx.close()
+})
+
 // ============ Cross-cutting: breakpoints, reduced motion, error/toast states
 await t('Responsive × reduced motion: every screen at desktop, tablet and mobile, no overflow, axe clean', async () => {
   const samJ = await jid('Contoso Analytics', 'improve-education'), theoJ = await jid('Tailspin Software', 'reduce-churn')
@@ -603,6 +813,10 @@ await t('Responsive × reduced motion: every screen at desktop, tablet and mobil
         expect(over <= 1, `${tag} ${name}: horizontal overflow ${over}px from ${culprits.join(' | ')}`)
         const clipped = await s.page.evaluate(() => [...document.querySelectorAll('h1, h2, h3, .btn, .status, th, td')].filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflow !== 'visible' && getComputedStyle(e).textOverflow !== 'ellipsis').map((e) => e.textContent.trim().slice(0, 30)).slice(0, 5))
         expect(clipped.length === 0, `${tag} ${name}: clipped text ${clipped.join(' | ')}`)
+        // Selects cannot wrap: every option must fit the closed control (design review: the simulator label was cut off).
+        const tight = await s.page.evaluate(() => [...document.querySelectorAll('select')].flatMap((sel) => { const cs = getComputedStyle(sel); const cx = document.createElement('canvas').getContext('2d'); cx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`
+          const room = sel.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 20; return [...sel.options].filter((o) => cx.measureText(o.text).width > room).map((o) => o.text) }))
+        expect(tight.length === 0, `${tag} ${name}: select options cut off: ${tight.join(' | ')}`)
         await check(s.page, `${tag} ${name}`)
         await shot(s.page, `bp-${tag}-${name}`)
       }
@@ -624,8 +838,15 @@ await t('Keyboard: skip link and focus-visible ring on the discovery runner', as
   expect(outline !== 'none', 'focus ring visible'); await s.ctx.close()
 })
 
+await t('Console: no page logged an error or an uncaught exception (expected 4xx resource lines counted separately)', async () => {
+  const bad = consoleLog.filter((c) => !EXPECTED_4XX.test(c.text))
+  const expected = consoleLog.length - bad.length
+  console.log(`       console: ${consoleLog.length} error lines; ${expected} expected 4xx resource lines from negative tests; ${bad.length} other`)
+  expect(bad.length === 0, `console errors: ${bad.slice(0, 8).map((c) => `${new URL(c.url || BASE).pathname}: ${c.text}`).join(' || ')}`)
+})
+
 const passed = results.filter((r) => r.ok).length, failed = results.length - passed
-writeFileSync('test-results/e2e.json', JSON.stringify({ at: new Date().toISOString(), base: BASE, passed, failed, results, axe: axeReport, ids: idReport }, null, 2))
+writeFileSync('test-results/e2e.json', JSON.stringify({ at: new Date().toISOString(), base: BASE, passed, failed, results, axe: axeReport, ids: idReport, workflow: workflowEvidence, console: consoleLog }, null, 2))
 console.log(`\nE2E: ${passed} passed, ${failed} failed (${results.length} checks); axe pages ${axeReport.length}; id/test-id pages ${idReport.length}`)
 await browser.close(); await db.end()
 process.exit(failed ? 1 : 0)

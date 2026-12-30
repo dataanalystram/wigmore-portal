@@ -14,3 +14,16 @@ export function outcomeProgress(o: OutcomeInput, today = new Date()): { progress
 }
 /** A milestone is delayed when not done and past due. */
 export const isDelayed = (m: { status: string; due_date: string }, today = new Date()) => m.status !== 'done' && new Date(m.due_date) < new Date(today.toISOString().slice(0, 10))
+
+/**
+ * Meter geometry for an outcome (design review: a result beyond target must not look the same as "exactly met").
+ * raw is the share of the planned improvement achieved (1 = target, >1 = beyond, <0 = worse than baseline).
+ * The scale always spans baseline..target and stretches to include the actual: positions are 0..1 on that scale.
+ */
+export function outcomeScale(o: OutcomeInput): { raw: number | null; lo: number; hi: number; baselineAt: number; targetAt: number; actualAt: number | null; exceeded: boolean; belowBaseline: boolean } {
+  const span = o.target - o.baseline
+  const raw = o.actual === null || o.actual === undefined ? null : span === 0 ? 1 : (o.actual - o.baseline) / span
+  const lo = Math.min(0, raw ?? 0), hi = Math.max(1, raw ?? 0)
+  const at = (x: number) => (x - lo) / (hi - lo)
+  return { raw, lo, hi, baselineAt: at(0), targetAt: at(1), actualAt: raw === null ? null : at(raw), exceeded: raw !== null && raw > 1, belowBaseline: raw !== null && raw < 0 }
+}

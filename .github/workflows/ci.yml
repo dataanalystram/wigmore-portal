@@ -17,6 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - run: git config --global init.defaultBranch main # silences checkout's "hint: Using 'master'" notice
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0, persist-credentials: false }
       - name: gitleaks (checksum-verified binary)
@@ -30,6 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - run: git config --global init.defaultBranch main # silences checkout's "hint: Using 'master'" notice
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -42,6 +44,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - run: git config --global init.defaultBranch main # silences checkout's "hint: Using 'master'" notice
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: pipx run semgrep==1.183.0 scan --error --metrics=off --config p/typescript --config p/nextjs --config p/owasp-top-ten --config p/nodejs --config p/secrets --exclude src/migrations --exclude src/payload-types.ts --exclude .next
@@ -53,7 +56,8 @@ jobs:
     services:
       postgres:
         image: postgres:17
-        env: { POSTGRES_USER: ci, POSTGRES_PASSWORD: ci, POSTGRES_DB: wp_ci }
+        # Password auth for local connections too (initdb otherwise warns that it enabled "trust" auth).
+        env: { POSTGRES_USER: ci, POSTGRES_PASSWORD: ci, POSTGRES_DB: wp_ci, POSTGRES_INITDB_ARGS: '--auth-local=scram-sha-256 --auth-host=scram-sha-256' }
         ports: ['5432:5432']
         options: >-
           --health-cmd "pg_isready -U ci" --health-interval 5s --health-timeout 5s --health-retries 10
@@ -62,6 +66,7 @@ jobs:
       PORTAL_ORIGIN: http://localhost:3000
       NEXT_TELEMETRY_DISABLED: '1'
     steps:
+      - run: git config --global init.defaultBranch main # silences checkout's "hint: Using 'master'" notice
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -87,26 +92,43 @@ jobs:
         run: npx tsx src/seed/seed.ts
       - name: Database and integration tests as the non-privileged role portal_app
         run: npx tsx --test --test-concurrency=1 scripts/db-test.ts
+      # Next.js build caches, one per build profile so the production build never reuses dev-persona output.
+      - name: Restore Next.js build cache (production profile)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: .next/cache, key: 'next-prod-${{ hashFiles(''package-lock.json'') }}-${{ github.run_id }}', restore-keys: 'next-prod-${{ hashFiles(''package-lock.json'') }}-' }
       - name: Production-profile build (no dev personas)
         run: PORTAL_ENV=production npx next build
+      - name: Save Next.js build cache (production profile)
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: .next/cache, key: 'next-prod-${{ hashFiles(''package-lock.json'') }}-${{ github.run_id }}' }
       - name: Client bundle scan (production profile)
         run: bash scripts/security/client-bundle-scan.sh .next/static production
-      - name: Production build serves no persona sign-in
+      - name: Production build serves no persona sign-in; HTTP security headers and nonce CSP (scripts/security/headers-check.mjs)
         run: |
           PORTAL_ENV=production npx next start -p 3000 > /tmp/next-prod.log 2>&1 & P=$!
           for i in $(seq 1 60); do curl -sf -o /dev/null http://localhost:3000/ && break; sleep 2; done
           code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'origin: http://localhost:3000' -H 'content-type: application/json' -d '{"persona":"sam"}' http://localhost:3000/auth/dev)
           form=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'origin: http://localhost:3000' -H 'content-type: application/x-www-form-urlencoded' -d 'persona=sam' http://localhost:3000/auth/dev)
           curl -s http://localhost:3000/sign-in > /tmp/signin.html; markup=$(grep -c 'persona-list' /tmp/signin.html || true)
+          BASE=http://localhost:3000 node scripts/security/headers-check.mjs; HDR=$?
           kill $P; pkill -f 'next start' || true; pkill -f 'next-server' || true
           for i in $(seq 1 30); do curl -s -o /dev/null http://localhost:3000/ || break; sleep 1; done
-          echo "POST /auth/dev on production build: json $code, form $form; persona markup on /sign-in: $markup"
-          [ "$code" = "404" ] && [ "$form" = "404" ] && [ "$markup" = "0" ]
+          echo "POST /auth/dev on production build: json $code, form $form; persona markup on /sign-in: $markup; headers-check exit $HDR"
+          [ "$HDR" = "0" ] || tail -n 40 /tmp/next-prod.log
+          [ "$code" = "404" ] && [ "$form" = "404" ] && [ "$markup" = "0" ] && [ "$HDR" = "0" ]
+      - name: Clean build output before the second profile
+        run: rm -rf .next
+      - name: Restore Next.js build cache (e2e profile)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: .next/cache, key: 'next-e2e-${{ hashFiles(''package-lock.json'') }}-${{ github.run_id }}', restore-keys: 'next-e2e-${{ hashFiles(''package-lock.json'') }}-' }
       - name: E2E build (development persona profile, local only)
-        run: rm -rf .next && PORTAL_DEV_PERSONAS=enabled PORTAL_ENV=ci npx next build
+        run: PORTAL_DEV_PERSONAS=enabled PORTAL_ENV=ci npx next build
+      - name: Save Next.js build cache (e2e profile)
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: .next/cache, key: 'next-e2e-${{ hashFiles(''package-lock.json'') }}-${{ github.run_id }}' }
       - name: Playwright browser
         run: npx playwright install --with-deps chromium
-      - name: End-to-end scenarios, axe, breakpoints, reduced motion, id/test-id crawler, screenshots
+      - name: End-to-end scenarios and workflow per objective family, axe, breakpoints, reduced motion, id/test-id crawler, console errors, screenshots
         run: |
           npx tsx src/seed/seed.ts > /dev/null   # second seed on the same database: must be re-runnable
           [ "$(psql "$DATABASE_URI" -tAc "select tgenabled from pg_trigger where tgname='proposal_versions_immutable'")" = "O" ] || { echo "::error::immutability trigger not re-enabled after seed"; exit 1; }
@@ -123,7 +145,7 @@ jobs:
           [ $RC -eq 0 ] && [ $RC2 -eq 0 ]
       - name: Upload evidence (screenshots, e2e results; fictional data only)
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (Node 24; v4 ran on the deprecated Node 20)
         with:
           name: evidence
           if-no-files-found: ignore

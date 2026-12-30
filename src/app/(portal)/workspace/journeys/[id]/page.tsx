@@ -1,11 +1,11 @@
 import Link from 'next/link'
 import { notFound, redirect } from 'next/navigation'
 import { getActor } from '@/auth/actor'
-import { ActionButton } from '@/components/client'
+import { ActionButton, ScrollTabs } from '@/components/client'
 import { OutcomeForm, ProposalEditor, ReviewForm } from '@/components/ProposalEditor'
 import { Shell } from '@/components/Shell'
-import { ago, Empty, fmtDate, stageLabel, STAGES, Status, ownerLabel, withUnit } from '@/components/ui'
-import { outcomeProgress } from '@/engine/outcomes'
+import { ago, Empty, fmtDate, OutcomeMeter, stageLabel, STAGES, Status, ownerLabel, withUnit } from '@/components/ui'
+import { outcomeProgress, outcomeScale } from '@/engine/outcomes'
 import { loadJourney } from '@/portal/services'
 import { canAuthorProposal, canContribute, has } from '@/portal/types'
 
@@ -27,20 +27,23 @@ export default async function JourneyPage({ params, searchParams }: { params: Pr
   const v = prop?.versions?.[0]
   const author = canAuthorProposal(actor) && actor.orgIds.includes(j.org_id)
   const stageIdx = STAGES.indexOf(j.stage as (typeof STAGES)[number])
+  const canDraft = author && !!d.roadmap && (!prop || ['rejected', 'withdrawn'].includes(prop.status))
+  const lastReview = prop?.approvals?.[0] as { decision: string; comment: string | null; approver_name: string | null; version: number } | undefined
   return (
     <Shell actor={actor}>
       <div className="container page">
         <header className="page-head">
           <p className="eyebrow"><Link href="/workspace">Overview</Link> / {j.org_name}</p>
-          <div className="row-between"><h1 data-testid="journey-title" className={(j.objective_text ?? '').length > 60 ? 'title-long' : undefined}>{j.objective_text ?? d.objective?.title}</h1><Status s={j.stage} testId="journey-stage" /></div>
+          <h1 data-testid="journey-title" className={(j.objective_text ?? '').length > 60 ? 'title-long' : undefined}>{j.objective_text ?? d.objective?.title}</h1>
           <p className="small muted">{d.objective?.title} · started {fmtDate(j.started_at)} · question set {j.question_set_key} v{j.question_set_version}</p>
-          <ol className="row" aria-label="Journey stages" style={{ listStyle: 'none', gap: 6, marginTop: 4 }}>
-            {STAGES.map((s, i) => <li key={s} className="mono xs" style={{ color: i <= stageIdx ? 'var(--fg)' : 'var(--dim)' }} aria-current={s === j.stage ? 'step' : undefined}>{i > 0 && <span className="dim">— </span>}{stageLabel(s)}</li>)}
+          {/* The journey's stage is shown once, here; tabs show the status of their own object (proposal, milestone). */}
+          <ol className="stages" aria-label="Journey stages" data-stage={j.stage}>
+            {STAGES.map((s, i) => <li key={s} data-state={i < stageIdx ? 'done' : i === stageIdx ? 'current' : 'next'} aria-current={s === j.stage ? 'step' : undefined} data-testid={s === j.stage ? 'journey-stage' : undefined}>{stageLabel(s)}{s === j.stage && <span className="sr-only"> (current stage)</span>}</li>)}
           </ol>
         </header>
-        <nav className="tabs" aria-label="Journey sections">
+        <ScrollTabs label="Journey sections">
           {TABS.map(([k, label]) => <Link key={k} href={`/workspace/journeys/${id}?tab=${k}`} aria-current={tab === k ? 'page' : undefined} data-testid={`tab-${k}`} scroll={false}>{label}{k === 'summary' && d.summary.missing.length > 0 && <span className="count">{d.summary.missing.length} open</span>}</Link>)}
-        </nav>
+        </ScrollTabs>
 
         {tab === 'summary' && (
           <div className="split">
@@ -62,7 +65,7 @@ export default async function JourneyPage({ params, searchParams }: { params: Pr
         {tab === 'recommendation' && (!rec ? <Empty title="No recommendation yet" testId="no-recommendation" action={j.stage === 'discover' ? <Link className="btn btn-primary" href={`/workspace/journeys/${id}/discover`}>Finish discovery</Link> : undefined}>A recommendation appears when the required discovery questions are answered.</Empty> : (
           <div className="split" data-testid="recommendation" data-pathway={d.recommendation.pathway_key}>
             <section className="stack-lg">
-              <div className="stack-sm"><div className="row"><span className="fictional">Seeded demonstration logic · not ontology-backed</span><Status s={rec.confidence === 'confident' ? 'on_track' : 'changes_requested'} /></div>
+              <div className="stack-sm"><div className="row"><span className="fictional">Seeded demonstration logic · not ontology-backed</span><Status s={`evidence_${rec.confidence}`} testId="evidence-confidence" /></div>
                 <h2 data-testid="recommendation-title">{rec.title}</h2><p className="muted" style={{ maxWidth: 680 }}>{rec.why}</p></div>
               {rec.unresolved?.length > 0 && <div className="callout" data-testid="needs-validation"><h4>A consultant will validate</h4><p>These answers are unknown and affect the plan: {rec.unresolved.join(', ')}.</p></div>}
               <div className="panel"><dl className="kv panel-pad">
@@ -76,7 +79,7 @@ export default async function JourneyPage({ params, searchParams }: { params: Pr
             </section>
             <aside className="stack">
               <section className="panel panel-pad"><p className="eyebrow">Why this pathway</p><ul className="ticks" style={{ marginTop: 6 }}>{rec.explanation.map((e: string) => <li key={e} className="mono xs">{e}</li>)}</ul></section>
-              {!prop && author && d.roadmap && <ActionButton url={`/portal-api/journeys/${id}/proposal`} testId="create-proposal" done="Draft proposal created" navigate={`/workspace/journeys/${id}?tab=proposal`}>Prepare draft proposal</ActionButton>}
+              {canDraft && <ActionButton url={`/portal-api/journeys/${id}/proposal`} testId="create-proposal" done="Draft proposal created" navigate={`/workspace/journeys/${id}?tab=proposal`}>{prop ? 'Prepare a new draft proposal' : 'Prepare draft proposal'}</ActionButton>}
             </aside>
           </div>))}
 
@@ -92,10 +95,12 @@ export default async function JourneyPage({ params, searchParams }: { params: Pr
               <section className="panel panel-pad"><p className="eyebrow">Dependencies</p><ul className="ticks">{rm.dependencies.map((x: string) => <li key={x}>{x}</li>)}</ul></section></aside>
           </div>) })())}
 
-        {tab === 'proposal' && (!prop ? <Empty title="No proposal yet" testId="no-proposal" action={author && d.roadmap ? <ActionButton url={`/portal-api/journeys/${id}/proposal`} testId="create-proposal" done="Draft proposal created">Prepare draft proposal</ActionButton> : undefined}>A draft proposal is prepared from the recommendation and roadmap. It has no commercial effect until an authorised approver approves a version.</Empty> : (
+        {tab === 'proposal' && (!prop ? <Empty title="No proposal yet" testId="no-proposal" action={canDraft ? <ActionButton url={`/portal-api/journeys/${id}/proposal`} testId="create-proposal" done="Draft proposal created">Prepare draft proposal</ActionButton> : undefined}>A draft proposal is prepared from the recommendation and roadmap. It has no commercial effect until an authorised approver approves a version.</Empty> : (
           <div className="split" data-testid="proposal" data-status={prop.status}>
             <section className="stack-lg">
-              <div className="row-between"><h2>Draft proposal · v{prop.current_version}</h2><Status s={prop.status} testId="proposal-status" /></div>
+              <div className="row-between"><h2>Proposal · version {prop.current_version}</h2><Status s={prop.status} testId="proposal-status" /></div>
+              {['changes_requested', 'rejected'].includes(prop.status) && lastReview && lastReview.decision === prop.status && <div className={`callout ${prop.status === 'rejected' ? 'risk' : ''}`} data-testid="review-outcome"><h4>{prop.status === 'rejected' ? `Declined by commercial review (version ${lastReview.version})` : `Returned for changes (version ${lastReview.version})`}</h4><p>{lastReview.comment}</p><p className="xs dim" style={{ marginTop: 6 }}>{prop.status === 'rejected' ? 'This proposal is closed and kept unchanged. A new draft can be prepared from the recommendation.' : 'Revising creates a new version; the reviewed version stays unchanged in the history.'}</p></div>}
+              {prop.status === 'withdrawn' && <div className="callout" data-testid="review-outcome"><h4>Withdrawn by the author</h4><p>This proposal is closed and kept unchanged. A new draft can be prepared from the recommendation.</p></div>}
               <div className="panel"><dl className="kv panel-pad">
                 <dt>Customer objective</dt><dd>{v.body.objective}</dd><dt>Pathway</dt><dd>{v.body.pathway}</dd>
                 <dt>Confirmed scope</dt><dd><ul className="ticks">{v.body.scope.map((x: string) => <li key={x}>{x}</li>)}</ul></dd>
@@ -110,16 +115,18 @@ export default async function JourneyPage({ params, searchParams }: { params: Pr
                   <tr><td><strong>Total (fictional)</strong></td><td /><td /><td className="num"><strong>€{v.body.pricing.totalEur.toLocaleString('en-GB')}</strong></td></tr></tbody></table></div></section>}
             </section>
             <aside className="stack">
-              <section className="panel panel-pad stack-sm"><p className="eyebrow">Approval</p>
-                <p className="small">Draft → Review → Authorised approval → Approved version</p>
+              <section className="panel panel-pad stack-sm"><p className="eyebrow">Commercial approval</p>
+                <p className="small muted">Draft → Commercial review → Authorised approval → Approved version → Accepted. Review can also return a version for changes or decline it.</p>
                 {prop.approved_version && <p className="small" data-testid="approved-version">Approved version: v{prop.approved_version}</p>}
                 {author && ['draft', 'changes_requested'].includes(prop.status) && <ActionButton url={`/portal-api/proposals/${prop.id}`} body={{ action: 'submit' }} testId="submit-proposal" done="Submitted for commercial review">Submit for commercial review</ActionButton>}
                 {has(actor, 'customer', 'prospect') && prop.status === 'approved' && actor.orgIds.includes(j.org_id) && <ActionButton url={`/portal-api/proposals/${prop.id}`} body={{ action: 'accept' }} testId="accept-proposal" done="Proposal accepted. Delivery is set up.">Accept approved proposal</ActionButton>}
                 {has(actor, 'approver') && prop.status === 'in_review' && <Link className="btn btn-secondary btn-sm" href={`/internal/proposals/${prop.id}`} data-testid="open-review">Open review</Link>}
+                {author && ['draft', 'in_review', 'changes_requested'].includes(prop.status) && <ActionButton className="btn btn-ghost btn-sm" url={`/portal-api/proposals/${prop.id}`} body={{ action: 'withdraw' }} testId="withdraw-proposal" done="Proposal withdrawn" confirmText="Withdraw this proposal? It is kept unchanged in the history; you can prepare a new draft later.">Withdraw proposal</ActionButton>}
+                {canDraft && <ActionButton className="btn btn-secondary btn-sm" url={`/portal-api/journeys/${id}/proposal`} testId="create-proposal" done="New draft proposal created">Prepare a new draft proposal</ActionButton>}
               </section>
               {author && ['draft', 'changes_requested'].includes(prop.status) && <section className="panel panel-pad"><ProposalEditor proposalId={prop.id} assumptions={v.body.assumptions} /></section>}
               <section className="panel"><div className="panel-head"><h3>History</h3></div><ul className="list">
-                {prop.approvals.map((a: { id: number; decision: string; version: number; approver_name: string; at: string; comment: string | null }) => <li key={`a${a.id}`}><div className="row-between"><span className="small">{a.approver_name ?? 'Approver'} · {a.decision === 'approved' ? 'approved' : 'requested changes'} v{a.version}</span><span className="xs dim mono">{ago(a.at)}</span></div>{a.comment && <p className="xs muted">{a.comment}</p>}</li>)}
+                {prop.approvals.map((a: { id: number; decision: string; version: number; approver_name: string; at: string; comment: string | null }) => <li key={`a${a.id}`}><div className="row-between"><span className="small">{a.approver_name ?? 'Approver'} · {a.decision === 'approved' ? 'approved' : a.decision === 'rejected' ? 'declined' : 'requested changes'} v{a.version}</span><span className="xs dim mono">{ago(a.at)}</span></div>{a.comment && <p className="xs muted">{a.comment}</p>}</li>)}
                 {prop.versions.map((x: { version: number; author: string; created_at: string; approved: boolean }) => <li key={`v${x.version}`} className="row-between"><span className="small">v{x.version} by {x.author ?? '—'}{x.approved ? ' · approved' : ''}</span><span className="xs dim mono">{ago(x.created_at)}</span></li>)}
               </ul></section>
             </aside>
@@ -135,11 +142,10 @@ export default async function JourneyPage({ params, searchParams }: { params: Pr
                     {has(actor, 'consultant') && <td>{m.status !== 'done' && <div className="row" style={{ gap: 4 }}><ActionButton className="btn btn-ghost btn-sm" url={`/portal-api/milestones/${m.id}`} body={{ status: 'done' }} testId={`ms-done-${m.id}`} done="Milestone completed">Done</ActionButton>{m.status !== 'delayed' && <ActionButton className="btn btn-ghost btn-sm" url={`/portal-api/milestones/${m.id}`} body={{ status: 'delayed' }} testId={`ms-delay-${m.id}`} done="Marked delayed; the consultant team is notified">Delayed</ActionButton>}</div>}</td>}</tr>) })}
               </tbody></table></div></section>
             <section><div className="section-title"><h2>Outcomes and evidence</h2></div>
-              <ul className="list panel">{d.outcomes.map((o: any) => { const pr = outcomeProgress({ baseline: +o.baseline, target: +o.target, actual: o.actual === null ? null : +o.actual, direction: o.direction, periodEnd: o.period_end }); return (
+              <ul className="list panel">{d.outcomes.map((o: any) => { const oi = { baseline: +o.baseline, target: +o.target, actual: o.actual === null ? null : +o.actual, direction: o.direction, periodEnd: o.period_end }; const pr = outcomeProgress(oi); const sc = outcomeScale(oi); return (
                 <li key={o.id} data-testid={`outcome-${o.id}`} className="stack-sm">
-                  <div className="row-between"><h3>{o.metric}</h3><span className="row">{o.is_demo && <span className="fictional">Demo data · not a customer result</span>}<Status s={pr.status} /></span></div>
-                  <div className="meter"><div className="meter-track" role="img" aria-label={`Progress ${pr.progress === null ? 'not measured' : Math.round(pr.progress * 100) + '%'}`}><span style={{ width: `${(pr.progress ?? 0) * 100}%` }} /></div>
-                    <div className="meter-scale"><span>Baseline {withUnit(+o.baseline, o.unit)}</span><span>{o.actual === null ? 'Not measured yet' : `Actual ${withUnit(+o.actual, o.unit)}`}</span><span>Target {withUnit(+o.target, o.unit)}</span></div></div>
+                  <div className="row-between"><h3>{o.metric}</h3><span className="row">{o.is_demo && <span className="fictional">Demo data · not a customer result</span>}<Status s={sc.exceeded ? 'exceeded' : pr.status} testId={`outcome-status-${o.id}`} /></span></div>
+                  <OutcomeMeter testId={`outcome-meter-${o.id}`} scale={sc} baseline={withUnit(+o.baseline, o.unit)} target={withUnit(+o.target, o.unit)} actual={o.actual === null ? null : withUnit(+o.actual, o.unit)} />
                   <p className="xs dim">Measurement period {fmtDate(o.period_start)} → {fmtDate(o.period_end)}</p>
                   {(o.evidence ?? []).length > 0 && <ul className="ticks">{o.evidence.map((e: { label: string; recordedAt: string }) => <li key={e.label + e.recordedAt}>{e.label} · {fmtDate(e.recordedAt)}</li>)}</ul>}
                   {(has(actor, 'consultant') || (has(actor, 'customer') && actor.orgIds.includes(j.org_id))) && <OutcomeForm outcomeId={o.id} />}
