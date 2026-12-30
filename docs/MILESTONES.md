@@ -2,24 +2,26 @@
 
 Rule (prompt §22, docs/adr/0004): a test counts as passed only if it actually ran.
 - **Local** means the build sandbox. The sandbox (~1.8 GB RAM) cannot run `npm ci`, `next build` or e2e; those run only in CI.
-- **CI** means GitHub Actions, workflow `ci.yml`. Final green run: **52810235854** on commit `89311ff` (30 Dec 2026, ~18:10 GMT): `secrets-scan` success, `dependencies` success, `static-analysis` success, `test` success.
+- **CI** means GitHub Actions, workflow `ci.yml`. Latest green run with code changes: **52832235165** on commit `03fe0bd` (30 Dec 2026, ~21:00 GMT): `secrets-scan` success, `dependencies` success, `static-analysis` success, `test` success. The documentation and screenshot commit that follows it is verified by its own run (see `HANDOFF.md`). Earlier milestone runs are cited in their sections.
 
 | Suite | Where | Result |
 |---|---|---|
-| Typecheck (`tsc --noEmit`) | CI 52810235854 / test | pass |
-| Unit (`scripts/unit-test.ts`) | CI 52810235854 / test | **35 pass, 0 fail** (35th: rate-limit key ignores forwarding headers unless `PORTAL_TRUSTED_PROXY=enabled`) |
-| Guard (`scripts/guard-test.ts`) | CI 52810235854 / test | **5 pass, 0 fail** |
-| Migrations verified + seed (run twice; immutability trigger re-enabled) | CI 52810235854 / test | pass |
-| DB/integration as `portal_app` (`scripts/db-test.ts`) | CI 52810235854 / test | **24 pass, 0 fail** |
-| Production-profile build + client bundle scan | CI 52810235854 / test | build ok; **84 files clean** |
-| Production build serves no persona sign-in | CI 52810235854 / test | POST /auth/dev json **404**, form **404**; persona markup on /sign-in **0** |
-| E2E (`scripts/e2e.mjs`) | CI 52810235854 / test | **29 pass, 0 fail**; axe on **68** page states, **0 violations of any impact**; id/test-id crawler on **68** page states, 0 duplicates, 0 missing critical ids |
-| E2E faults, database stopped (`scripts/e2e-faults.mjs`) | CI 52810235854 / test | **3 pass, 0 fail** (desktop, tablet, mobile) |
-| npm audit gate (`scripts/audit-check.mjs`) | CI 52810235854 / dependencies | pass |
-| gitleaks 8.30.1 | CI 52810235854 / secrets-scan | pass |
-| Semgrep 1.183.0 (typescript, nextjs, owasp-top-ten, nodejs, secrets) | CI 52810235854 / static-analysis | pass |
+| Typecheck (`tsc --noEmit`) | CI 52832235165 / test | pass |
+| Unit (`scripts/unit-test.ts`) | CI 52832235165 / test | **37 pass, 0 fail** (new: 7 × 7 proposal transition matrix; outcome meter scale) |
+| Guard (`scripts/guard-test.ts`) | CI 52832235165 / test | **5 pass, 0 fail** |
+| Migrations verified + seed (run twice; immutability trigger re-enabled) | CI 52832235165 / test | pass: 1 Payload + 4 portal migrations recorded, `portal_app` non-privileged, RLS forced on all portal tables |
+| DB/integration as `portal_app` (`scripts/db-test.ts`) | CI 52832235165 / test | **25 pass, 0 fail** (new: review outcomes, terminal states, review-row trigger) |
+| Production-profile build + client bundle scan | CI 52832235165 / test | build ok, no build warnings; **84 files clean** |
+| Production build serves no persona sign-in | CI 52832235165 / test | POST /auth/dev json **404**, form **404**; persona markup on /sign-in **0** |
+| HTTP security headers and nonce CSP (`scripts/security/headers-check.mjs`) | CI 52832235165 / test | **174 pass, 0 fail** (4 portal pages + 404 page with per-response nonce on every script, redirects, API answers, Payload admin and REST) |
+| E2E (`scripts/e2e.mjs`) | CI 52832235165 / test | **35 pass, 0 fail**: S1–S8, negatives, coverage checks, **4 continuous workflow runs (one per objective family)**, design checks, console check; axe on **68** page states, **0 violations of any impact**; id/test-id crawler on **68** page states, 0 duplicates |
+| Console errors across every e2e page | CI 52832235165 / test | **0** errors other than the 9 expected `404` resource lines of the negative tests (recorded in `test-results/e2e.json`) |
+| E2E faults, database stopped (`scripts/e2e-faults.mjs`) | CI 52832235165 / test | **3 pass, 0 fail** (desktop, tablet, mobile) |
+| npm audit gate (`scripts/audit-check.mjs`) | CI 52832235165 / dependencies | pass |
+| gitleaks 8.30.1 | CI 52832235165 / secrets-scan | pass |
+| Semgrep 1.183.0 (typescript, nextjs, owasp-top-ten, nodejs, secrets) | CI 52832235165 / static-analysis | pass |
 
-Screenshots: the `evidence` artifact of run 52810235854 (62 PNGs), committed to `docs/screenshots/`.
+Screenshots: the `evidence` artifact of run 52832235165 (68 PNGs), committed to `docs/screenshots/`.
 
 ## M0: Understand and design: complete
 **Implemented:**
@@ -156,7 +158,37 @@ Covered and green in 52810235854:
 UNTESTED (reason):
 - Behind a real trusted proxy (`PORTAL_TRUSTED_PROXY=enabled`): unit-tested only; no proxy in CI.
 - Real Keycloak sign-in: no realm or client exists yet (Requires Mark).
-- HTTP security headers / CSP over the wire: no CI step checks them yet.
+- HTTP security headers / CSP over the wire: tested since M9 (headers-check in CI).
+- A manual screen-reader pass (VoiceOver/NVDA): axe and keyboard checks are automated only.
+- Real browsers other than Playwright Chromium (Safari, Firefox, real phones).
+- Email delivery: preview adapter only, by design.
+
+
+## M9: Workflow definition, hardening and design pass 5: complete in CI (run 52832235165)
+
+**Implemented:**
+- `docs/WORKFLOW.md`: the end-to-end workflow (10 steps with personas, entry/exit, states, data, audit, permissions, errors, screens, routes, test ids), journey / proposal / approval / rule state machines, persona hand-offs, and a gap table (G1–G35) against the prompt, the source notes and the V3 board, labelled Confirmed / Proposal / Requires Mark.
+- Commercial review gains **decline** (terminal) next to approve and return-for-changes; withdraw in the UI; a new draft (v1) after a decline or withdrawal; a returned version is revised before it is resubmitted. Migration `004`: review outcomes need a review row, terminal proposals never change, enforced by the database even for the owner.
+- Journey reaches **Measure** on the first measured actual; outcomes get a measurement period at acceptance; customers get an acceptance next action (`proposal-approved-accept`, board 07); corrective and acceptance actions link to the journey they are about; the approver is notified once per submission round; authors get a portal message with the reviewer's comment; audit rows for allowed writes.
+- Security: per-request **nonce CSP** without script `'unsafe-inline'` for every portal page (`src/proxy.ts`), COOP header, unmatched URLs rendered per request, and a CI headers check. Payload admin keeps a static policy (documented).
+- Design pass 5: hero preview from live configuration, one status per object, toasts anchored to the content column, rule column, simulator labels, mobile tab hint, evidence chip, outcome meter beyond target.
+- CI hygiene: Node 24 `upload-artifact` v6, per-profile Next.js build caches, Postgres password auth for local connections, git default branch, no concurrent queries on one pg client, Payload preview-only email adapter, tsconfig include, Payload's dev-only experiment flag dropped from production builds.
+
+Path to green:
+| Run | Commit | Result | What it showed / what changed |
+|---|---|---|---|
+| 52828867636 | 5e5a2ae | test failed at headers-check (173/174) | The static `/_not-found` page's scripts had no nonce → catch-all route renders unmatched URLs per request |
+| 52829394175 | 5a5208e | e2e 33/35 | Headers 174/174. `Workflow general` resubmitted an unchanged returned version → 500 (approvals UNIQUE per approver and version), caught again by the console check → a returned version must be revised first |
+| 52830721364 | 834f001 | e2e 34/35 | Tab-hint check read the fade mid-transition → the check waits for it |
+| **52832235165** | **03fe0bd** | **all green** | Design pass 5 round 1 fixes included |
+
+**Remaining warnings in the CI log, not fixable without changing the pinned stack:** `npm warn deprecated` for `@esbuild-kit/esm-loader`, `@esbuild-kit/core-utils` (transitive through Payload's database adapter) and `node-domexception` (transitive). PostgreSQL `ERROR` lines in the service log are the database refusals the DB tests provoke on purpose.
+
+UNTESTED (reason):
+- Behind a real trusted proxy (`PORTAL_TRUSTED_PROXY=enabled`): unit-tested only; no proxy in CI.
+- Real Keycloak sign-in: no realm or client exists yet (Requires Mark).
+- Payload admin UI under its CSP in a browser beyond opening `/admin` from the nav (no admin e2e flow).
+- `docker compose up`: no Docker in the sandbox; CI uses service containers.
 - A manual screen-reader pass (VoiceOver/NVDA): axe and keyboard checks are automated only.
 - Real browsers other than Playwright Chromium (Safari, Firefox, real phones).
 - Email delivery: preview adapter only, by design.

@@ -28,12 +28,14 @@ Open http://localhost:3000. Use **Sign in → Demo personas**. The persona switc
 | `npx tsx --test scripts/unit-test.ts` | Engine: branching, validation, rules, ranking, fallback, recommendations, commercial transitions, outcomes, validator |
 | `npx tsx --test scripts/guard-test.ts` | Dev persona switcher cannot be built for production; session sealing |
 | `npx tsx --test --test-concurrency=1 scripts/db-test.ts` | RLS, IDOR, approvals, immutability, revisions, transactions, rule versioning, dedupe, idempotency, run as `portal_app` |
-| `node scripts/e2e.mjs` | Playwright: 8 scenarios plus negatives, axe, breakpoints, reduced motion, id crawler, screenshots (needs `next start`) |
+| `node scripts/e2e.mjs` | Playwright: 8 scenarios plus negatives, one continuous workflow run per objective family, axe, breakpoints, reduced motion, id crawler, console-error check, screenshots (needs `next start`) |
+| `BASE=http://localhost:3000 node scripts/security/headers-check.mjs` | HTTP security headers and nonce CSP over the wire (needs a production-profile `next start`) |
 | `node scripts/audit-check.mjs` | npm audit gate (same as the site) |
 
-CI (`.github/workflows/ci.yml`) runs all of the above, plus gitleaks, Semgrep, a production-profile build, a bundle scan and a persona-404 check. It also runs the e2e suite, axe, breakpoints and screenshots; latest green run: 52810235854 (docs/MILESTONES.md).
+CI (`.github/workflows/ci.yml`) runs all of the above, plus gitleaks, Semgrep, a production-profile build, a bundle scan, a persona-404 check and the headers check. It also runs the e2e suite, axe, breakpoints and screenshots; latest green run with code changes: 52832235165 (docs/MILESTONES.md).
 
 ## Docs
+- `docs/WORKFLOW.md`: the end-to-end workflow, state machines, persona hand-offs and the gap table against the sources.
 - `docs/M0-CHECKPOINT.md`: design checkpoint, architecture, ERD, access matrix, threat model, deviations from the V3 board.
 - `docs/DECISIONS.md` and `docs/adr/`: decisions with their sources.
 - `docs/MILESTONES.md`: per-milestone reports with real test counts.

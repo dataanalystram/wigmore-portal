@@ -2,7 +2,7 @@
 
 The product owner's design checklist, applied: once before closing M1 and once before M8.
 
-**Status:** passes 1–2 were code and markup reviews. Passes 3–4 below were done on real Chromium screenshots from CI (evidence artifact), reviewed one by one; final screenshots are from run 52810235854 and live in `docs/screenshots/`.
+**Status:** passes 1–2 were code and markup reviews. Passes 3–5 were done on real Chromium screenshots from CI (evidence artifact), reviewed one by one; current screenshots are from run 52832235165 and live in `docs/screenshots/` (resized to 1200 px, 8-bit).
 
 References chosen for comparison:
 1. **Linear-style restraint as curated on recent.design and inspora.design.** Comparison points: dense lists, mono meta, one accent.
@@ -61,14 +61,38 @@ References chosen for comparison:
 
 Result in run 52810235854: axe 0 violations of any impact on 68 page states; no overflow or clipped text on 15 screens × 3 breakpoints.
 
-Still open (not fixed; the two design rounds are used up):
-- Rule console: the rule name column is still narrow at 1440; moving the trigger under the rule name would free it.
-- The scenario select in the simulator truncates its label ("Customer on a retention jour…").
-- Journey tabs scroll sideways on phones with no visual hint that more tabs exist.
-- The recommendation shows an "On track" chip next to the pathway title, which reads as delivery status; it should say what it measures (evidence confidence).
-- The outcome meter clamps at 100 %, so "Actual 89 days" against a 30-day target looks the same as exactly met.
+Open items carried from pass 4 were all fixed in pass 5 below.
+
+## Pass 5 (30 Dec 2026 evening, screenshots from CI runs 52829394175 and 52832235165)
+
+Each item is now asserted by e2e (`Design: …` check, `Workflow <family>` runs, the responsive select check), not only
+eyeballed.
+
+| Screen | Finding | Fix | Asserted by |
+|---|---|---|---|
+| Landing hero at 1440 | Right half of the hero was empty | A live "How discovery adapts" panel, rendered from the published education question set and pathways: each answer to Q1, the pathway it routes to, its follow-up question count, roadmap stages and effort (estimate); "Not sure" stays unknown. Built from the existing tokens (line, surface, mono eyebrow, fictional label); hidden on phones so the question stays the first screen | `preview in the right half of the content column`, `preview routes "No, not yet" to the configured pathway` |
+| Journey / proposal | Status shown twice ("Commercial review" chip in the header + "In review" badge) | The journey stage appears once, as the stepper with a current-stage dot; the proposal has one chip ("In commercial review"); same blue tone for both | `no status chip in the journey header`, `exactly one status chip on the proposal` |
+| Toasts | Fixed to the viewport corner, outside the 1200px column | Anchored to the right edge of the content column (inside its gutter); full width on phones; shadow so a toast over the rail stays separate | `toast right edge … within the content column`, `mobile toast inside the viewport` |
+| Rule console | Rule names wrapped to 3–5 lines; Publish clipped at the table edge; Disable / Roll back stacked into tall rows | Trigger moved under the rule name with its id; the rule column takes the free width; actions on one line | `rule name column ≥ 200px`, `rule table fits its panel at 1440` |
+| Simulator | "Customer on a retention jour…" clipped in the select | Short option labels plus the full synthetic context under the select; unpublished drafts say so instead of "v0" | `simulator options fit the select`; generic select check on every screen × breakpoint |
+| Journey tabs on phones | No sign that more tabs exist | Fade and chevron on the side with more tabs; the current tab is scrolled into view (strip only, never the page) | `right-edge fade visible while more tabs are off-screen`, fade clears at the end |
+| Recommendation | "On track" chip read as delivery status | "Evidence complete / needs validation / insufficient": says what it measures | `recommendation chip says what it measures` |
+| Outcome meter | Clamped at 100 %: 89 days against a 30-day target looked like "met" | Scale spans baseline → target and stretches to the actual, with a target mark; status "Target exceeded"; below-baseline shown in risk colour | unit `meter scale…`; `target mark sits inside the track…`, `status says target exceeded` |
+| Proposal returned / declined | No explanation for the author | Callout with the reviewer's comment and what happens next; portal message to the author | `author told why (portal message)` |
+| Full-page captures | Sticky header drawn half-way down the page (screenshot taken mid-scroll) | Scroll to top before full-page captures | screenshots 10, 16–18 |
+
+Round 1 (run 52829394175) found: rule actions stacking into tall rows, toasts blending into the rail panels, the
+withdraw button indented as a ghost button, two tones for "commercial review", "v0" for an unpublished draft. Fixed
+in commit 03fe0bd. Round 2 (run 52832235165, commit 03fe0bd) checked the same screens again: rule rows now one line of actions,
+toasts separated from the rail, one tone for review status, mobile tab hint visible with the current tab in view. Not
+changed (rounds used up), recorded for the next pass:
+- Outcome meter: the "Target" label stays at the right end of the scale while the target mark moves inward when the
+  actual is beyond target; the label should sit under the mark.
+- Rule console: rows with one action ("Disable") right-align it while rows with two start further left; a fixed
+  actions column would line them up.
+- History rail: a long "approver · requested changes vN" line pushes the time onto its own line.
 
 ## Screens the screenshot run will capture (`screenshots/preview/`, 1440px unless noted)
 `01-landing-objective-first`, `02-discovery-runner`, `03-workspace-overview`, `04-app-shell-navigation`, `05-toast-submitted-for-review`, `06-discovery-inline-validation-error`, `07-recommendation`, `08-proposal-in-review`, `09-not-available-cross-org`, `10-delivery-outcomes`, `11-approval-queue`, `12-rule-console-simulation`, and `bp-{desktop,tablet,mobile}-{landing,workspace,journey}`.
 
-All of these, plus `bp-{desktop,tablet,mobile}-*` for 15 screens and `15-error-state-*`, were captured in run 52810235854 (62 PNGs in `docs/screenshots/`).
+Pass 5 adds `16-proposal-returned-for-changes`, `17-proposal-declined`, `18-delivery-beyond-target`, `19-landing-hero-preview`, `20-journey-tabs-mobile-hint` (390px) and `21-rule-console`. The current set in `docs/screenshots/` is the evidence artifact of run 52832235165 (68 PNGs).
