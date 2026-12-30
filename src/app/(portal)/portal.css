@@ -95,7 +95,7 @@ main { min-height: calc(100vh - 60px); }
 .ticks li::before { content: ''; position: absolute; left: 2px; top: 16px; width: 8px; height: 1px; background: var(--accent); }
 
 /* data table */
-.table-wrap { overflow-x: auto; }
+.table-wrap { overflow-x: auto; position: relative; } /* contains absolutely positioned .sr-only cells so they scroll with the table instead of widening the page */
 .table { width: 100%; border-collapse: collapse; font-size: var(--t-sm); }
 .table th { text-align: left; font-family: var(--mono); font-weight: 400; font-size: .68rem; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); padding: 10px var(--s-4); border-bottom: 1px solid var(--line); }
 .table td { padding: 12px var(--s-4); border-bottom: 1px solid var(--line); vertical-align: top; }
