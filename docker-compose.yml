@@ -1,0 +1,10 @@
+# Local Postgres 17 for the portal (the app itself runs with npm). Fictional/local credentials only.
+services:
+  db:
+    image: postgres:17
+    environment: { POSTGRES_USER: wigmore, POSTGRES_PASSWORD: wigmore, POSTGRES_DB: wigmore_portal }
+    ports: ['5432:5432']
+    healthcheck: { test: ['CMD-SHELL', 'pg_isready -U wigmore'], interval: 5s, retries: 10 }
+    volumes: [portal-db:/var/lib/postgresql/data]
+volumes:
+  portal-db:
