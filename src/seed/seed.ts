@@ -49,6 +49,11 @@ await db.query(`DELETE FROM portal.proposal_versions WHERE org_id IN (SELECT id 
 await db.query('ALTER TABLE portal.proposal_versions ENABLE TRIGGER proposal_versions_immutable')
 await db.query(`DELETE FROM portal.journeys WHERE org_id IN (SELECT id FROM portal.organizations WHERE is_demo)`)
 await db.query(`DELETE FROM portal.engagements WHERE org_id IN (SELECT id FROM portal.organizations WHERE is_demo)`)
+// Rows that outlive their journey (decision logs with no journey, e.g. simulations and first visits; grants) and
+// still point at demo organisations or dev principals; without this a re-seed hits their foreign keys.
+await db.query(`DELETE FROM portal.decision_logs WHERE org_id IN (SELECT id FROM portal.organizations WHERE is_demo) OR actor IN (SELECT id FROM portal.principals WHERE subject LIKE 'dev:%')`)
+await db.query(`DELETE FROM portal.journey_grants WHERE org_id IN (SELECT id FROM portal.organizations WHERE is_demo)`)
+await db.query(`DELETE FROM portal.engagements WHERE recipient IN (SELECT id FROM portal.principals WHERE subject LIKE 'dev:%')`)
 await db.query(`DELETE FROM portal.organizations WHERE is_demo`)
 await db.query(`DELETE FROM portal.principals WHERE subject LIKE 'dev:%'`)
 const org = async (name: string, kind: string, crm: string) => (await db.query('INSERT INTO portal.organizations (name, kind, crm_id, external_source, is_demo) VALUES ($1,$2,$3,$4,true) RETURNING id', [name, kind, crm, 'demo'])).rows[0].id as string
