@@ -105,7 +105,7 @@ export default async function JourneyPage({ params, searchParams }: { params: Pr
                 <dt>Estimated timeline</dt><dd className="num">{fmtDate(v.body.timeline.start)} → {fmtDate(v.body.timeline.end)} · {v.body.timeline.totalEffortDays} effort days</dd>
               </dl></div>
               {v.body.pricing && <section data-testid="pricing"><div className="section-title"><h3>Draft pricing</h3><span className="fictional" data-testid="fictional-pricing">{v.body.pricing.label}</span></div>
-                <div className="panel table-wrap"><table className="table"><thead><tr><th>Activity</th><th>Days</th><th>Day rate</th><th>Total</th></tr></thead><tbody>
+                <div className="panel table-wrap" tabIndex={0} role="region" aria-label="Draft pricing table"><table className="table"><thead><tr><th>Activity</th><th>Days</th><th>Day rate</th><th>Total</th></tr></thead><tbody>
                   {v.body.pricing.lines.map((l: { activity: string; days: number; dayRateEur: number; totalEur: number }) => <tr key={l.activity}><td>{l.activity}</td><td className="num">{l.days}</td><td className="num">€{l.dayRateEur.toLocaleString('en-GB')}</td><td className="num">€{l.totalEur.toLocaleString('en-GB')}</td></tr>)}
                   <tr><td><strong>Total (fictional)</strong></td><td /><td /><td className="num"><strong>€{v.body.pricing.totalEur.toLocaleString('en-GB')}</strong></td></tr></tbody></table></div></section>}
             </section>
@@ -129,7 +129,7 @@ export default async function JourneyPage({ params, searchParams }: { params: Pr
         {tab === 'delivery' && (d.milestones.length === 0 && d.outcomes.length === 0 ? <Empty title="Delivery starts after acceptance" testId="no-delivery">Milestones and outcome tracking appear once an approved proposal is accepted.</Empty> : (
           <div className="stack-lg" data-testid="delivery">
             <section><div className="section-title"><h2>Milestones</h2></div>
-              <div className="panel table-wrap"><table className="table"><thead><tr><th>Milestone</th><th>Workstream</th><th>Owner</th><th>Due</th><th>Status</th>{has(actor, 'consultant') && <th><span className="sr-only">Update</span></th>}</tr></thead><tbody>
+              <div className="panel table-wrap" tabIndex={0} role="region" aria-label="Milestones table"><table className="table"><thead><tr><th>Milestone</th><th>Workstream</th><th>Owner</th><th>Due</th><th>Status</th>{has(actor, 'consultant') && <th><span className="sr-only">Update</span></th>}</tr></thead><tbody>
                 {d.milestones.map((m: { id: string; title: string; workstream: string; owner_side: string; due_date: string; status: string }) => { const late = m.status !== 'done' && new Date(m.due_date) < new Date(new Date().toDateString()); return (
                   <tr key={m.id} data-testid={`milestone-${m.id}`}><td>{m.title}</td><td className="muted">{m.workstream}</td><td className="muted">{ownerLabel(m.owner_side)}</td><td className="num">{fmtDate(m.due_date)}</td><td><Status s={late && m.status !== 'delayed' ? 'delayed' : m.status} /></td>
                     {has(actor, 'consultant') && <td>{m.status !== 'done' && <div className="row" style={{ gap: 4 }}><ActionButton className="btn btn-ghost btn-sm" url={`/portal-api/milestones/${m.id}`} body={{ status: 'done' }} testId={`ms-done-${m.id}`} done="Milestone completed">Done</ActionButton>{m.status !== 'delayed' && <ActionButton className="btn btn-ghost btn-sm" url={`/portal-api/milestones/${m.id}`} body={{ status: 'delayed' }} testId={`ms-delay-${m.id}`} done="Marked delayed; the consultant team is notified">Delayed</ActionButton>}</div>}</td>}</tr>) })}
@@ -149,11 +149,11 @@ export default async function JourneyPage({ params, searchParams }: { params: Pr
         {tab === 'activity' && (
           <div className="stack-lg" data-testid="activity">
             <section><div className="section-title"><h2>Decision log</h2><span className="meta">rule · version · outcome · correlation</span></div>
-              {d.decisions.length === 0 ? <p className="small muted">No decisions recorded yet.</p> : <div className="panel table-wrap"><table className="table" data-testid="decision-log"><thead><tr><th>When</th><th>Trigger</th><th>Rule</th><th>Outcome</th><th>Reason</th></tr></thead><tbody>
+              {d.decisions.length === 0 ? <p className="small muted">No decisions recorded yet.</p> : <div className="panel table-wrap" tabIndex={0} role="region" aria-label="Decision log table"><table className="table" data-testid="decision-log"><thead><tr><th>When</th><th>Trigger</th><th>Rule</th><th>Outcome</th><th>Reason</th></tr></thead><tbody>
                 {d.decisions.map((x: any) => <tr key={x.correlation_id}><td className="mono xs">{ago(x.at)}</td><td className="mono xs">{x.trigger}</td><td className="mono xs">{x.rule_id ? `${x.rule_id} v${x.rule_version}` : 'default'}</td><td><Status s={x.outcome === 'selected' ? 'done' : x.outcome === 'fallback' ? 'changes_requested' : 'draft'} /></td><td className="xs muted">{x.reason?.reason}</td></tr>)}
               </tbody></table></div>}</section>
             <section><div className="section-title"><h2>Answer revisions</h2></div>
-              {d.revisions.length === 0 ? <p className="small muted">No answers yet.</p> : <div className="panel table-wrap"><table className="table" data-testid="revisions"><thead><tr><th>Question</th><th>Revision</th><th>State</th><th>By</th><th>When</th></tr></thead><tbody>
+              {d.revisions.length === 0 ? <p className="small muted">No answers yet.</p> : <div className="panel table-wrap" tabIndex={0} role="region" aria-label="Answer revisions table"><table className="table" data-testid="revisions"><thead><tr><th>Question</th><th>Revision</th><th>State</th><th>By</th><th>When</th></tr></thead><tbody>
                 {d.revisions.slice(0, 40).map((r: any, i: number) => <tr key={i}><td className="mono xs">{r.qid}</td><td className="num">{r.revision}</td><td className="xs">{r.state}</td><td className="xs muted">{r.by ?? '—'}</td><td className="mono xs">{ago(r.changed_at)}</td></tr>)}
               </tbody></table></div>}</section>
           </div>)}

@@ -39,11 +39,11 @@ export default async function Workspace() {
                 </ul>)}
             </section>
             {o.proposals.length > 0 && <section aria-labelledby="prop-h"><div className="section-title"><h2 id="prop-h">Proposals</h2></div>
-              <div className="panel table-wrap"><table className="table"><thead><tr><th>Objective</th><th>Version</th><th>Status</th></tr></thead><tbody>
+              <div className="panel table-wrap" tabIndex={0} role="region" aria-label="Proposals table"><table className="table"><thead><tr><th>Objective</th><th>Version</th><th>Status</th></tr></thead><tbody>
                 {o.proposals.map((p) => <tr key={p.id}><td><Link href={`/workspace/journeys/${p.journey_id}?tab=proposal`}>{p.objective_text ?? title(p.objective_key)}</Link></td><td className="num">v{p.current_version}</td><td><Status s={p.status} /></td></tr>)}
               </tbody></table></div></section>}
             {o.milestones.length > 0 && <section aria-labelledby="ms-h"><div className="section-title"><h2 id="ms-h">Upcoming milestones</h2>{o.delayedCount > 0 && <span className="status st-risk">{o.delayedCount} behind plan</span>}</div>
-              <div className="panel table-wrap"><table className="table"><thead><tr><th>Milestone</th><th>Workstream</th><th>Due</th><th>Status</th></tr></thead><tbody>
+              <div className="panel table-wrap" tabIndex={0} role="region" aria-label="Upcoming milestones table"><table className="table"><thead><tr><th>Milestone</th><th>Workstream</th><th>Due</th><th>Status</th></tr></thead><tbody>
                 {o.milestones.map((m) => <tr key={m.id}><td>{m.title}</td><td className="muted">{m.workstream}</td><td className="num">{fmtDate(m.due_date)}</td><td><Status s={m.status !== 'done' && new Date(m.due_date) < new Date(new Date().toDateString()) ? 'delayed' : m.status} /></td></tr>)}
               </tbody></table></div></section>}
             {o.outcomes.length > 0 && <section aria-labelledby="out-h"><div className="section-title"><h2 id="out-h">Outcomes</h2></div>

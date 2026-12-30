@@ -33,7 +33,7 @@ export function RuleConsole({ rows }: { rows: Row[] }) {
   }
   return (
     <div className="split">
-      <section className="panel table-wrap">
+      <section className="panel table-wrap" tabIndex={0} role="region" aria-label="Personalisation rules table">
         <table className="table rule-table" data-testid="rule-table"><thead><tr><th>Rule</th><th>Trigger</th><th>Priority</th><th>Published</th><th>Status</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>
           {rows.map(({ draft: d, published: p, hasUnpublished }) => (
             <tr key={d.ruleId} data-testid={`rule-${d.ruleId}`}>
