@@ -5,7 +5,7 @@
  * jumping to any answered question to revise it, and resuming where the journey left off.
  */
 import { useRouter } from 'next/navigation'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { isAnswered, progress, step, validateAnswer, visibleQuestions } from '@/engine/discovery'
 import type { Answer, Answers, Question, QuestionSet } from '@/engine/types'
 import { postJSON, toast } from './client'
@@ -33,8 +33,15 @@ export function Discovery({ journeyId, qs, initial, startAt, locked }: { journey
     setCurrent(qid); setError(null)
     const nq = visibleQuestions(qs, ans).find((x) => x.qid === qid)
     setDraft(nq ? ans[nq.qid]?.value ?? (nq.type === 'multi' ? [] : '') : '')
-    requestAnimationFrame(() => document.getElementById('q-legend')?.focus())
   }
+  // Move focus to the new question (or the review heading) after React has committed it, so keyboard and
+  // screen-reader users land on what changed. Skipped on first render so page load does not steal focus.
+  const headRef = useRef<HTMLElement | null>(null)
+  const firstRender = useRef(true)
+  useEffect(() => {
+    if (firstRender.current) { firstRender.current = false; return }
+    headRef.current?.focus()
+  }, [current])
   const shake = () => { bodyRef.current?.classList.remove('shake'); void bodyRef.current?.offsetWidth; bodyRef.current?.classList.add('shake') }
 
   async function submit(state: Answer['state']) {
@@ -66,14 +73,14 @@ export function Discovery({ journeyId, qs, initial, startAt, locked }: { journey
   return (
     <div className="split">
       <div>
-        <div className="stepper" aria-label="Discovery progress" style={{ marginBottom: 40, maxWidth: 680 }}>
+        <div className="stepper" role="group" aria-label="Discovery progress" style={{ marginBottom: 40, maxWidth: 680 }}>
           <div className="stepper-meta"><span data-testid="progress-label">{q ? `Question ${idx + 1} of ${vis.length}` : 'Review'}</span><span>{pr.answered}/{pr.total} answered</span></div>
           <div className="stepper-bar" role="progressbar" aria-valuemin={0} aria-valuemax={pr.total} aria-valuenow={pr.answered} aria-label="Questions answered"><span style={{ transform: `scaleX(${pr.total ? pr.answered / pr.total : 0})` }} /></div>
         </div>
         {q ? (
           <form key={q.qid} className="step-in" onSubmit={(e) => { e.preventDefault(); submit('answered') }} noValidate data-testid="question-form" data-qid={q.qid}>
             <fieldset className="question" aria-describedby={`reason-${q.qid}${error ? ` err-${q.qid}` : ''}`}>
-              <legend id="q-legend" tabIndex={-1} data-testid="question-prompt">{q.prompt}</legend>
+              <legend id="q-legend" ref={(el) => { headRef.current = el }} tabIndex={-1} data-testid="question-prompt">{q.prompt}</legend>
               <p className="reason" id={`reason-${q.qid}`}><b>Why we ask:</b> {q.reason}</p>
               <div className="question-body" ref={bodyRef}>
                 <Input q={q} value={draft} onChange={(v) => { setDraft(v); setError(null) }} invalid={!!error} />
@@ -92,7 +99,7 @@ export function Discovery({ journeyId, qs, initial, startAt, locked }: { journey
           </form>
         ) : (
           <section className="step-in stack" data-testid="discovery-review">
-            <h2 id="q-legend" tabIndex={-1}>{pr.complete ? 'All required questions answered' : 'A few required questions are still open'}</h2>
+            <h2 id="q-legend" ref={(el) => { headRef.current = el }} tabIndex={-1}>{pr.complete ? 'All required questions answered' : 'A few required questions are still open'}</h2>
             <p className="muted" style={{ maxWidth: 620 }}>{pr.complete ? 'Review the summary, correct anything, then complete discovery to see your recommendation. Unknown answers stay visible as open items.' : 'Answer the open questions marked in the list, or choose “I don’t know yet” where that is honest.'}</p>
             <div className="row">
               <button type="button" className="btn btn-primary" disabled={!pr.complete || locked} onClick={complete} data-loading={completing} data-testid="complete-discovery">Complete discovery</button>

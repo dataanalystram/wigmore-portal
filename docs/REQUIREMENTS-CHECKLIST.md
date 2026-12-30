@@ -24,7 +24,7 @@ Evidence files referred to as local-*.txt are in docs/evidence/ (for example loc
 | R3.4 | Extend existing event tracking and cookie consent | §3, §4 | Partial | `journey_events` (SQL-only, no browser id); consent rules for email | Does not call the site's `/track`. Service events: decision Requires Mark (DPO) |
 | R4.1 | Inspect the existing site (architecture, Payload, DB, ids, auth, events, consent, headers, UI, CI) | §4 | Done | M0 §3 reuse table | HubSpot: the site has crmId only, so no HubSpot client exists |
 | R4.2 | Reuse assessment: exists / reuse / build / out of scope | §4 | Done | M0 §3 | |
-| R4.3 | Do not modify the site repo | §4, brief | Done | Clone read-only; nothing pushed to wigmorerealcodewebsite | |
+| R4.3 | Do not modify the site repo | §4, brief | Done | Clone read-only; nothing pushed to the existing Wigmore website repo (private) | |
 | R4.4 | No library upgrades without reason | §4, chat | Done | package.json pins = site pins; ADR 0003 keeps next 16.4.5 | Upgrade to 16.5.2 escalated |
 | R5.1 | Enterprise references researched (SAP, Microsoft, Adobe, Oracle, Dock, Trumpet, Gainsight PX and JO, Pendo) | §5 | Partial | M0 §2.1 with URLs | Trumpet and Oracle not opened this session (stated) |
 | R5.2 | OSS references evaluated with licences | §5 | Done | M0 §2.2 | No code copied |

@@ -1,13 +1,14 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { devPersonasEnabled, PERSONAS } from '@/auth/devPersonas'
-import { cookieOptions, origin, seal, SESSION_COOKIE, SESSION_MAX_S } from '@/auth/session'
+import { cookieOptions, origin, readSessionToken, seal, SESSION_COOKIE, SESSION_MAX_S } from '@/auth/session'
 import { sameOrigin } from '@/portal/api'
 import { clientKey, rateLimited } from '@/lib/publicRateLimit'
 /** DEVELOPMENT ONLY. 404 unless the build was made with PORTAL_DEV_PERSONAS=enabled (inlined at build time). */
 export async function POST(req: NextRequest) {
   if (!devPersonasEnabled()) return new NextResponse('Not found', { status: 404 })
   if (!sameOrigin(req)) return NextResponse.json({ error: 'Cross-origin request refused.' }, { status: 403 })
-  if (rateLimited(`dev-signin:${clientKey(req.headers)}`, 60, 60_000)) return NextResponse.json({ error: 'Too many sign-ins.' }, { status: 429 })
+  const principal = (await readSessionToken(req.cookies.get(SESSION_COOKIE)?.value))?.sub ?? null
+  if (rateLimited(`dev-signin:${clientKey(req.headers, principal)}`, 60, 60_000)) return NextResponse.json({ error: 'Too many sign-ins.' }, { status: 429 })
   const isForm = (req.headers.get('content-type') ?? '').startsWith('application/x-www-form-urlencoded')
   let persona: string | undefined
   let next = '/workspace'

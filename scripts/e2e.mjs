@@ -8,6 +8,7 @@ import { chromium } from 'playwright'
 import AxeBuilder from '@axe-core/playwright'
 import pg from 'pg'
 import { mkdirSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 
 const BASE = process.env.BASE ?? 'http://localhost:3000'
 const SHOTS = 'screenshots/preview'
@@ -37,8 +38,8 @@ async function as(persona, { viewport = { width: 1440, height: 900 }, reducedMot
 async function check(page, label, criticalTestIds = []) {
   const ax = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()
   const bad = ax.violations.filter((v) => ['serious', 'critical'].includes(v.impact))
-  axeReport.push({ page: label, violations: ax.violations.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.length })) })
-  expect(bad.length === 0, `${label}: axe serious/critical: ${bad.map((v) => `${v.id}(${v.nodes.length})`).join(', ')}`)
+  axeReport.push({ page: label, violations: ax.violations.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.length, targets: v.nodes.slice(0, 5).map((n) => n.target.join(' ')) })) })
+  expect(bad.length === 0, `${label}: axe serious/critical: ${bad.map((v) => `${v.id}(${v.nodes.length}) at ${v.nodes.slice(0, 3).map((n) => `${n.target.join(' ')} ${n.html.slice(0, 120)}`).join(' | ')}`).join(', ')}`)
   const dup = await page.evaluate(() => { const c = {}; document.querySelectorAll('[id]').forEach((e) => { c[e.id] = (c[e.id] ?? 0) + 1 }); return Object.entries(c).filter(([, n]) => n > 1).map(([k]) => k) })
   const dupT = await page.evaluate(() => { const c = {}; document.querySelectorAll('[data-testid]').forEach((e) => { const k = e.getAttribute('data-testid'); c[k] = (c[k] ?? 0) + 1 }); return Object.entries(c).filter(([, n]) => n > 1).map(([k]) => k) })
   const missing = []
@@ -231,10 +232,13 @@ await t('S4 customer: delayed milestone → corrective action rule; outcome evid
   expect(await s.page.locator('[data-testid="next-action"]').getAttribute('data-rule') === 'milestone-delayed-corrective', 'corrective action selected')
   await s.page.goto(`/workspace/journeys/${await jid('Tailspin Software', 'reduce-churn')}?tab=delivery`); await s.page.waitForSelector('[data-testid="delivery"]')
   expect(await s.page.locator('.fictional', { hasText: 'Demo data' }).count() >= 1, 'demo data labelled')
-  await check(s.page, 'journey delivery', ['delivery', 'outcome-actual', 'record-outcome'])
-  await s.page.locator('[data-testid="outcome-actual"]').first().fill('89')
-  await s.page.locator('[data-testid="outcome-evidence"]').first().fill('Renewal report Q4 (demo data)')
-  await s.page.locator('[data-testid="record-outcome"]').first().click(); await s.page.waitForSelector('.toast')
+  const oc = (await db.query('SELECT id FROM portal.outcomes WHERE journey_id = $1 ORDER BY created_at, id LIMIT 1', [await jid('Tailspin Software', 'reduce-churn')])).rows[0]?.id
+  expect(oc, 'Tailspin outcome exists')
+  await check(s.page, 'journey delivery', ['delivery', `outcome-actual-${oc}`, `outcome-evidence-${oc}`, `record-outcome-${oc}`])
+  await s.page.fill(`[data-testid="outcome-actual-${oc}"]`, '89')
+  await s.page.fill(`[data-testid="outcome-evidence-${oc}"]`, 'Renewal report Q4 (demo data)')
+  await s.page.click(`[data-testid="record-outcome-${oc}"]`); await s.page.waitForSelector('.toast')
+  await s.page.waitForFunction((id) => document.querySelector(`[data-testid="outcome-${id}"]`)?.textContent?.includes('Actual 89'), oc, { timeout: 15000 })
   await shot(s.page, '10-delivery-outcomes', true)
   await s.ctx.close()
 })
@@ -370,19 +374,27 @@ await t('Landing: objective links, product list, free-text explore → sign-in h
   await page.goto('/'); expect(await page.locator('[data-testid="signed-in-note"]').count() === 1, 'signed-in note on landing')
   await ctx.close()
 })
-await t('Rate limits: public classify (30/min) and dev sign-in (60/min) return 429 past the limit', async () => {
+await t('Rate limits: classify (30/min) and dev sign-in (60/min) return 429; spoofed x-real-ip / x-forwarded-for do not escape; signed-in callers keyed by principal', async () => {
+  // The e2e server runs with PORTAL_TRUSTED_PROXY unset (default off), so forwarding headers must be ignored.
+  const signedIn = await as('sam') // before the sign-in bucket is exhausted
   const ctx = await browser.newContext({ baseURL: BASE })
-  const h = { origin: BASE, 'content-type': 'application/json', 'x-real-ip': '203.0.113.71' }
-  const codes = []; for (let i = 0; i < 31; i++) codes.push((await ctx.request.post('/portal-api/classify', { headers: h, data: { text: 'reduce churn' } })).status())
-  expect(codes.slice(0, 30).every((c) => c === 200) && codes[30] === 429, `classify codes ${codes.join(',')}`)
-  const h2 = { ...h, 'x-real-ip': '203.0.113.72' }; const c2 = []
-  for (let i = 0; i < 61; i++) c2.push((await ctx.request.post('/auth/dev', { headers: h2, data: { persona: 'sam' } })).status())
-  expect(c2.slice(0, 60).every((c) => c === 200) && c2[60] === 429, `dev sign-in codes ${c2.slice(55).join(',')}`)
-  const bad = await ctx.request.post('/auth/dev', { headers: { ...h, 'x-real-ip': '203.0.113.73', origin: 'https://evil.example' }, data: { persona: 'sam' } })
+  const spoof = (i) => ({ origin: BASE, 'content-type': 'application/json', 'x-real-ip': `203.0.113.${i % 250}`, 'x-forwarded-for': `198.51.100.${i % 250}` })
+  const bad = await ctx.request.post('/auth/dev', { headers: { ...spoof(1), origin: 'https://evil.example' }, data: { persona: 'sam' } })
   expect(bad.status() === 403, `dev sign-in cross-origin → ${bad.status()}`)
-  const unk = await ctx.request.post('/auth/dev', { headers: { ...h, 'x-real-ip': '203.0.113.74' }, data: { persona: 'mallory' } })
+  const unk = await ctx.request.post('/auth/dev', { headers: spoof(2), data: { persona: 'mallory' } })
   expect(unk.status() === 422, `unknown persona → ${unk.status()}`)
-  await ctx.close()
+  const run = async (url, data, n) => { const c = []; for (let i = 0; i < n; i++) { const st = (await ctx.request.post(url, { headers: spoof(i), data })).status(); c.push(st); if (st === 429) break } return c }
+  const codes = await run('/portal-api/classify', { text: 'reduce churn' }, 31)
+  const ok = codes.filter((c) => c === 200).length
+  expect(codes.at(-1) === 429 && ok === codes.length - 1 && ok <= 30 && ok >= 25, `classify with a new spoofed address per request: ${ok} × 200 then ${codes.at(-1)}`)
+  const mine = await signedIn.api('/portal-api/classify', { text: 'reduce churn' })
+  expect(mine.status() === 200, `signed-in caller has their own bucket (got ${mine.status()})`)
+  const c2 = await run('/auth/dev', { persona: 'sam' }, 61)
+  const ok2 = c2.filter((c) => c === 200).length
+  expect(c2.at(-1) === 429 && ok2 === c2.length - 1 && ok2 <= 60, `dev sign-in with a new spoofed address per request: ${ok2} × 200 then ${c2.at(-1)}`)
+  console.log(`       rate limits: classify ${ok} ok then 429; dev sign-in ${ok2} ok then 429 (spoofed headers rotated every request)`)
+  await ctx.close(); await signedIn.ctx.close()
+  await new Promise((r) => setTimeout(r, 61_000)) // let the shared anonymous buckets drain before later sign-ins
 })
 
 // ============ Coverage: discovery runner controls (text input, back, jump, correct-from-summary, empty tabs)
@@ -393,9 +405,13 @@ await t('Runner controls: text answer, back keeps the saved value, jump list, pr
   expect(await qid(a.page) === 'lms_status', 'starts at the first question')
   expect((await a.page.locator('[data-testid="progress-label"]').textContent()).startsWith('Question 1 of'), 'progress label')
   expect(await a.page.locator('[data-testid="question-back"]').isDisabled(), 'Back disabled on the first question')
+  // Seeded education set v1 (src/seed/config-data.ts): with lms_status = other the visible order is
+  // lms_status → audiences (none|other) → other_platform → change_reason → migrate_content → contract_end → shared questions.
   await a.page.click('[data-testid="choice-other"]'); await a.page.click('[data-testid="question-next"]')
-  await a.page.waitForFunction(() => document.querySelector('[data-testid="question-form"]')?.getAttribute('data-qid') === 'other_platform')
+  await a.page.waitForFunction(() => document.querySelector('[data-testid="question-form"]')?.getAttribute('data-qid') === 'audiences')
   expect(await a.page.locator('[data-testid="save-state"]').getAttribute('data-state') === 'saved', 'save state shows Saved')
+  await a.page.click('[data-testid="choice-customers"]'); await a.page.click('[data-testid="question-next"]')
+  await a.page.waitForFunction(() => document.querySelector('[data-testid="question-form"]')?.getAttribute('data-qid') === 'other_platform')
   await a.page.fill('[data-testid="answer-text"]', 'Docebo'); await a.page.click('[data-testid="question-next"]')
   await a.page.waitForFunction(() => document.querySelector('[data-testid="question-form"]')?.getAttribute('data-qid') !== 'other_platform')
   await a.page.click('[data-testid="question-back"]'); await a.page.waitForFunction(() => document.querySelector('[data-testid="question-form"]')?.getAttribute('data-qid') === 'other_platform')
@@ -403,7 +419,7 @@ await t('Runner controls: text answer, back keeps the saved value, jump list, pr
   await a.page.click('[data-testid="jump-lms_status"]'); await a.page.waitForFunction(() => document.querySelector('[data-testid="question-form"]')?.getAttribute('data-qid') === 'lms_status')
   expect(await a.page.locator('[data-testid="choice-other"] input').isChecked(), 'jump shows the saved choice')
   await a.page.reload(); await a.page.waitForSelector('[data-testid="question-form"]')
-  expect((await a.page.locator('.stepper-meta span').nth(1).textContent()).startsWith('2/'), 'after reload the two saved answers are counted')
+  expect((await a.page.locator('.stepper-meta span').nth(1).textContent()).startsWith('3/'), 'after reload the three saved answers are counted')
   const saved = (await db.query(`SELECT value FROM portal.answers WHERE journey_id = $1 AND qid = 'other_platform'`, [id])).rows[0]
   expect(JSON.stringify(saved?.value) === '"Docebo"', `answer persisted server-side (${JSON.stringify(saved?.value)})`)
   await a.page.goto(`/workspace/journeys/${id}`); await a.page.waitForSelector('[data-testid="summary-other_platform"]')
@@ -460,17 +476,24 @@ await t('IDOR: other-organisation proposals, milestones, outcomes, journeys by i
   const oc = (await db.query('SELECT id FROM portal.outcomes WHERE journey_id = $1 LIMIT 1', [theoJ])).rows[0]?.id
   const pr = (await db.query('SELECT id FROM portal.proposals WHERE journey_id = $1 LIMIT 1', [theoJ])).rows[0]?.id
   expect(ms && oc && pr, 'Tailspin milestone, outcome and proposal exist')
+  const bad = []
   for (const who of ['priya', 'sam', 'mara', 'alex', 'cora', 'pat', 'ezra']) {
     const s = await as(who)
-    expect((await s.api(`/portal-api/milestones/${ms}`, { status: 'done' })).status() === 404, `${who}: milestone write → 404`)
-    expect((await s.api(`/portal-api/outcomes/${oc}`, { actual: 1, evidence: 'idor probe' })).status() === 404, `${who}: outcome write → 404`)
-    const pc = (await s.api(`/portal-api/proposals/${pr}`, { action: 'accept' })).status()
-    expect(pc === 404, `${who}: proposal action → ${pc}`)
+    // Same request against the other organisation's real id and a random id that does not exist: the answers must be
+    // identical (no existence leak) and 404.
+    for (const [kind, real, body] of [['milestone', ms, { status: 'done' }], ['outcome', oc, { actual: 1, evidence: 'idor probe' }], ['proposal', pr, { action: 'accept' }]]) {
+      const url = (id) => `/portal-api/${kind}s/${id}`
+      const r1 = await s.api(url(real), body), r2 = await s.api(url(randomUUID()), body)
+      const a1 = { status: r1.status(), body: await r1.text() }, a2 = { status: r2.status(), body: await r2.text() }
+      console.log(`       IDOR ${who} ${kind}: other-org id → ${a1.status} ${a1.body.slice(0, 80)} | random id → ${a2.status} ${a2.body.slice(0, 80)}`)
+      if (a1.status !== 404 || a1.status !== a2.status || a1.body !== a2.body) bad.push(`${who} ${kind} ${a1.status}/${a2.status}`)
+    }
     expect((await s.api('/portal-api/proposals/not-a-uuid', { action: 'accept' })).status() === 404, `${who}: malformed id → 404`)
     await s.page.goto(`/internal/proposals/${pr}`); await s.page.waitForSelector('[data-testid="not-available"]')
     await s.page.goto(`/workspace/journeys/${theoJ}/discover`); await s.page.waitForSelector('[data-testid="not-available"]')
     await s.ctx.close()
   }
+  expect(bad.length === 0, `other-org and random ids must both be 404 with identical bodies: ${bad.join(', ')}`)
   const got = (await db.query(`SELECT count(*)::int n FROM portal.outcomes WHERE id = $1 AND evidence = 'idor probe'`, [oc])).rows[0].n
   expect(got === 0, 'no outsider write reached the database')
 })
@@ -581,7 +604,7 @@ await t('Responsive × reduced motion: every screen at desktop, tablet and mobil
 await t('Reduced motion: transitions and animations are disabled', async () => {
   const s = await as('sam', { reducedMotion: 'reduce' }); await s.page.goto('/workspace')
   const d = await s.page.evaluate(() => { const b = document.querySelector('.btn'); const cs = getComputedStyle(b); return [cs.transitionDuration, getComputedStyle(document.documentElement).getPropertyValue('--dur-base').trim()] })
-  expect(d[0].split(',').every((x) => parseFloat(x) === 0), `button transition ${d[0]}`); expect(d[1] === '0ms', `--dur-base ${d[1]}`)
+  expect(d[0].split(',').every((x) => parseFloat(x) === 0), `button transition ${d[0]}`); expect(/^0(\.0+)?m?s$/.test(d[1]), `--dur-base ${d[1]} (want 0s or 0ms)`)
   await s.ctx.close()
 })
 await t('Keyboard: skip link and focus-visible ring on the discovery runner', async () => {

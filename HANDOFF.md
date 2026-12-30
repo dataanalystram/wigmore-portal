@@ -17,7 +17,6 @@ Repo: https://github.com/dataanalystram/wigmore-portal (private), branch `main`.
   - npm audit gate, gitleaks, Semgrep
 
 ## Blockers (need a person)
-1. **GitHub Actions does not start jobs.** The annotation on run 52776194721 reads: "recent account payments have failed or your spending limit needs to be increased". **Ram:** fix billing for `dataanalystram`, then re-run the `ci` workflow (workflow_dispatch is enabled).
 2. **The build sandbox can't run `next build` or `npm ci`.** Both were OOM-killed (exit 137). The sandbox is shared with other workloads: its root filesystem is RAM-backed and was 87–100 % full, leaving roughly 150–700 MB of RAM free. Run locally or in CI instead.
 
 ## Exact next steps (once 1 or 2 clears)

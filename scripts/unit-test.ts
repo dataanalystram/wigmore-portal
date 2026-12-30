@@ -10,7 +10,7 @@ import { isDelayed, outcomeProgress } from '../src/engine/outcomes'
 import { safeParse, v, MAX_BODY_BYTES } from '../src/lib/validate'
 import { mapRoles } from '../src/auth/keycloak'
 import { classifyText } from '../src/integration/local'
-import { rateLimited, __resetRateLimits } from '../src/lib/publicRateLimit'
+import { clientKey, rateLimited, __resetRateLimits } from '../src/lib/publicRateLimit'
 import { QUESTION_SETS, PATHWAYS, OBJECTIVES, RULES } from '../src/seed/config-data'
 import type { QuestionSet } from '../src/engine/types'
 
@@ -232,4 +232,22 @@ test('rate limit: blocks after max within the window', () => {
   for (let i = 0; i < 3; i++) assert.equal(rateLimited('k', 3, 1000, 1000 + i), false)
   assert.equal(rateLimited('k', 3, 1000, 1004), true)
   assert.equal(rateLimited('k', 3, 1000, 5000), false)
+})
+test('rate limit key: forwarding headers are ignored unless a trusted proxy is configured', () => {
+  const h = (ip: string) => new Headers({ 'x-real-ip': ip, 'x-forwarded-for': `${ip}, 10.0.0.9` })
+  // Default (no trusted proxy): spoofed headers cannot create new buckets.
+  assert.equal(clientKey(h('203.0.113.1'), null, false), clientKey(h('203.0.113.2'), null, false))
+  assert.equal(clientKey(new Headers(), null, false), clientKey(h('198.51.100.7'), null, false))
+  // Behind a trusted proxy: x-real-ip, else the last x-forwarded-for hop (the one the proxy appended).
+  assert.notEqual(clientKey(h('203.0.113.1'), null, true), clientKey(h('203.0.113.2'), null, true))
+  const xffOnly = (s: string) => new Headers({ 'x-forwarded-for': s })
+  assert.equal(clientKey(xffOnly('1.1.1.1, 10.0.0.9'), null, true), clientKey(xffOnly('2.2.2.2, 10.0.0.9'), null, true))
+  // A signed-in principal is keyed by principal, whatever the headers say.
+  assert.equal(clientKey(h('203.0.113.1'), 'dev:sam', false), clientKey(h('203.0.113.2'), 'dev:sam', true))
+  assert.notEqual(clientKey(new Headers(), 'dev:sam', false), clientKey(new Headers(), 'dev:mara', false))
+  assert.notEqual(clientKey(new Headers(), 'dev:sam', false), clientKey(new Headers(), null, false))
+  // The flag defaults off.
+  const prev = process.env.PORTAL_TRUSTED_PROXY; delete process.env.PORTAL_TRUSTED_PROXY
+  assert.equal(clientKey(h('203.0.113.1')), clientKey(h('203.0.113.2')))
+  if (prev !== undefined) process.env.PORTAL_TRUSTED_PROXY = prev
 })

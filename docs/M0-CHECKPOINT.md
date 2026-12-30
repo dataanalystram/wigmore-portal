@@ -2,7 +2,7 @@
 
 Status labels follow the site convention: **Confirmed** (Mark/Ram said it, or a test or the code proves it), **Proposal** (this build's choice, reversible), **Requires Mark** (open decision for an owner).
 
-Inputs, in priority order: Ram's master build prompt (30 Dec 2026), the V3 planning board `Axiom_Portal_Visual_Planning_v3 (1).drawio` (18 tabs, read from the site repo at `7247d7d`), the distilled workshop / Dec 14 brainstorm / reference-doc notes, and the live website code (`dataanalystram/wigmorerealcodewebsite`, read-only).
+Inputs, in priority order: Ram's master build prompt (30 Dec 2026), the V3 planning board (18 tabs, read from the existing Wigmore website repo (private)), the distilled workshop / Dec 14 brainstorm / reference-doc notes, and the live website code (the existing Wigmore website repo (private), read-only).
 
 The board is the reference design. Every place this build differs from it is listed in section 10.
 

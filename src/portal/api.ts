@@ -7,7 +7,7 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { MAX_BODY_BYTES, safeParse, type V } from '../lib/validate'
 import { getActor } from '../auth/actor'
-import { origin } from '../auth/session'
+import { origin, readSessionToken, SESSION_COOKIE } from '../auth/session'
 import { clientKey, rateLimited } from '../lib/publicRateLimit'
 import { scrubText } from '../lib/logRedact'
 import { HttpError } from './services'
@@ -23,7 +23,8 @@ export function handler<T, P = Record<string, string>>(schema: V<T>, fn: (a: Act
     if (!sameOrigin(req)) return NextResponse.json({ error: 'Cross-origin request refused.' }, { status: 403 })
     if (!(req.headers.get('content-type') ?? '').startsWith('application/json')) return NextResponse.json({ error: 'JSON body required.' }, { status: 415 })
     const lim = opts.limit ?? { max: 120, windowMs: 60_000 }
-    if (rateLimited(`${new URL(req.url).pathname.split('/').slice(0, 3).join('/')}:${clientKey(req.headers)}`, lim.max, lim.windowMs)) return NextResponse.json({ error: 'Too many requests. Try again shortly.' }, { status: 429 })
+    const principal = (await readSessionToken(req.cookies.get(SESSION_COOKIE)?.value))?.sub ?? null
+    if (rateLimited(`${new URL(req.url).pathname.split('/').slice(0, 3).join('/')}:${clientKey(req.headers, principal)}`, lim.max, lim.windowMs)) return NextResponse.json({ error: 'Too many requests. Try again shortly.' }, { status: 429 })
     const actor = await getActor()
     if (!actor && !opts.public) return NextResponse.json({ error: 'Sign in to continue.' }, { status: 401 })
     if (Number(req.headers.get('content-length') ?? 0) > MAX_BODY_BYTES) return NextResponse.json({ error: 'Request too large.' }, { status: 413 })

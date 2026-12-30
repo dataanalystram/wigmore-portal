@@ -5,7 +5,7 @@ Status: Accepted (30 Dec 2026). Supersedes ADR-005 in docs/DECISIONS.md.
 ## Context
 The Experience API (`/portal-api/*`) needs strict parsing of JSON bodies, so unknown keys can't be mass-assigned and types and lengths are bounded. Personalisation rules stored in Payload also need shape validation (conditions, actions).
 
-What we checked in the website (`dataanalystram/wigmorerealcodewebsite` at 7247d7d, read-only):
+What we checked in the website (the existing Wigmore website repo (private), read-only):
 - `package.json` has **no direct zod dependency**.
 - `package-lock.json` has a single `node_modules/zod` at **3.25.76**. It is pulled in by `@payloadcms/plugin-mcp` (`"zod": "^3.25.50"`).
 - The site's own code imports zod only in `src/mcp/tools.ts` and `src/mcp/toolset.ts` (MCP tool schemas), using the transitive copy.

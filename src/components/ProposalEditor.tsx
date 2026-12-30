@@ -59,9 +59,9 @@ export function OutcomeForm({ outcomeId }: { outcomeId: string }) {
       if (!r.ok) { toast(r.data.error ?? 'Not saved', 'err'); return }
       toast('Evidence recorded'); router.refresh()
     }}>
-      <div className="field" style={{ width: 140 }}><label htmlFor={`a-${outcomeId}`}>Measured value</label><input id={`a-${outcomeId}`} className="input num" inputMode="decimal" value={actual} onChange={(e) => setActual(e.target.value)} data-testid="outcome-actual" /></div>
-      <div className="field" style={{ flex: 1, minWidth: 200 }}><label htmlFor={`e-${outcomeId}`}>Evidence source</label><input id={`e-${outcomeId}`} className="input" value={evidence} onChange={(e) => setEvidence(e.target.value)} placeholder="e.g. Q1 renewal report" data-testid="outcome-evidence" /></div>
-      <button className="btn btn-secondary" data-loading={busy} data-testid="record-outcome">Record</button>
+      <div className="field" style={{ width: 140 }}><label htmlFor={`a-${outcomeId}`}>Measured value</label><input id={`a-${outcomeId}`} className="input num" inputMode="decimal" value={actual} onChange={(e) => setActual(e.target.value)} data-testid={`outcome-actual-${outcomeId}`} /></div>
+      <div className="field" style={{ flex: 1, minWidth: 200 }}><label htmlFor={`e-${outcomeId}`}>Evidence source</label><input id={`e-${outcomeId}`} className="input" value={evidence} onChange={(e) => setEvidence(e.target.value)} placeholder="e.g. Q1 renewal report" data-testid={`outcome-evidence-${outcomeId}`} /></div>
+      <button className="btn btn-secondary" data-loading={busy} data-testid={`record-outcome-${outcomeId}`}>Record</button>
     </form>
   )
 }
