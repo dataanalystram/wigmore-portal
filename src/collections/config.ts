@@ -10,7 +10,7 @@ const conditionSchema: z.ZodType = z.lazy(() => z.union([
   z.object({ q: z.string().min(1), op: z.enum(['eq', 'neq', 'in', 'includes', 'answered', 'unknown', 'gt', 'gte', 'lt', 'lte', 'exists']), value: z.unknown().optional() }).strict(),
   z.object({ ctx: z.string().min(1), op: z.enum(['eq', 'neq', 'in', 'includes', 'gt', 'gte', 'lt', 'lte', 'exists']), value: z.unknown().optional() }).strict(),
 ]))
-export const actionSchema = z.object({ type: z.enum(ALLOWED_ACTIONS), label: z.string().max(120).optional(), href: z.string().regex(/^\/(?!\/)[\w\-/#?=&.]*$/, 'internal path only').optional(), contentKey: z.string().optional(), templateKey: z.string().optional() }).strict()
+export const actionSchema = z.object({ type: z.enum(ALLOWED_ACTIONS), label: z.string().max(120).optional(), href: z.string().regex(/^(\/(?!\/)[\w\-/#?=&.]*|\{\{(resumeHref|journeyHref)\}\}[\w\-/#?=&.]*)$/, 'internal path or {{resumeHref}}/{{journeyHref}} only').optional(), contentKey: z.string().optional(), templateKey: z.string().optional() }).strict()
 const jsonValidator = (schema: z.ZodType, optional = true) => (v: unknown) => {
   if (v === null || v === undefined || v === '') return optional ? true : 'Required'
   const r = schema.safeParse(v)
