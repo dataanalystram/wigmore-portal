@@ -38,7 +38,7 @@ export async function pathways(): Promise<Pathway[]> {
 }
 
 export const toRule = (d: any): Rule => ({ ruleId: d.ruleId, name: d.name, version: d.ruleVersion ?? 0, status: d.lifecycle === 'disabled' ? 'disabled' : d._status === 'published' ? 'published' : 'draft',
-  trigger: d.trigger, conditions: d.conditions ?? null, priority: d.priority ?? 0, eligibility: d.eligibility ?? undefined, action: d.action, channel: d.channel, fallback: d.fallback ?? null,
+  trigger: d.trigger, conditions: d.conditions ?? null, priority: d.priority ?? 0, eligibility: d.eligibility ?? undefined, action: d.action, channel: d.channel, placement: d.placement ?? null, fallback: d.fallback ?? null,
   frequency: d.frequency ?? null, effectiveFrom: d.effectiveFrom ?? null, effectiveTo: d.effectiveTo ?? null, owner: d.owner })
 /** Published rules for runtime. */
 export async function rules(): Promise<Rule[]> {
@@ -51,10 +51,18 @@ export async function content(keys?: string[]): Promise<Content[]> {
   const r = await (await payload()).find({ ...base, collection: 'content-variants', ...(keys ? { where: { key: { in: keys } } } : {}) })
   return r.docs.map((d: any) => ({ key: d.key, title: d.title, body: d.body, kind: d.kind, href: d.href ?? undefined }))
 }
-export async function engagementTemplate(key: string) {
+export type EngagementTemplate = { key: string; channel: 'portal' | 'in_app' | 'internal' | 'email'; purpose: 'transactional' | 'service' | 'marketing'; kind: 'message' | 'banner' | 'tooltip' | 'checklist' | 'notification' | 'card' | 'next_best_action'
+  subject: string; body: string; anchor: string | null; ctaLabel: string | null; ctaHref: string | null; dismissible: boolean; steps: { key: string; label: string; done: unknown }[] }
+const toTemplate = (d: any): EngagementTemplate => ({ key: d.key, channel: d.channel, purpose: d.purpose, kind: d.kind ?? 'message', subject: d.subject, body: d.body, anchor: d.anchor ?? null,
+  ctaLabel: d.ctaLabel ?? null, ctaHref: d.ctaHref ?? null, dismissible: d.dismissible !== false, steps: Array.isArray(d.steps) ? d.steps : [] })
+export async function engagementTemplate(key: string): Promise<EngagementTemplate | null> {
   const r = await (await payload()).find({ ...base, collection: 'engagement-templates', where: { key: { equals: key } }, limit: 1 })
-  const d: any = r.docs[0]
-  return d ? { key: d.key as string, channel: d.channel as 'portal' | 'internal' | 'email', purpose: d.purpose as 'transactional' | 'service' | 'marketing', subject: d.subject as string, body: d.body as string } : null
+  return r.docs[0] ? toTemplate(r.docs[0]) : null
+}
+export async function engagementTemplates(keys: string[]): Promise<EngagementTemplate[]> {
+  if (!keys.length) return []
+  const r = await (await payload()).find({ ...base, collection: 'engagement-templates', where: { key: { in: keys } } })
+  return r.docs.map(toTemplate)
 }
 export async function pkg(key: string): Promise<Package | null> {
   const r = await (await payload()).find({ ...base, collection: 'packages', where: { key: { equals: key } }, limit: 1 })

@@ -147,6 +147,33 @@ export const CONTENT = [
   { key: 'corrective-milestone', kind: 'guide', title: 'A milestone is behind plan', body: 'Your consultant has been notified. Review the dependency blocking the milestone and agree a revised date at the next check-in.' },
 ]
 
+const READINESS_STEPS = [
+  { key: 'objective', label: 'Choose an objective', done: { ctx: 'activeJourneys', op: 'gt', value: 0 } },
+  { key: 'discovery', label: 'Answer the discovery questions', done: { ctx: 'journeysPastDiscovery', op: 'gt', value: 0 } },
+  { key: 'proposal', label: 'Prepare a draft proposal from the recommendation', done: { ctx: 'proposalsAny', op: 'gt', value: 0 } },
+  { key: 'delivery', label: 'Accept an approved proposal to start delivery', done: { ctx: 'inDelivery', op: 'gt', value: 0 } },
+]
+const inApp = (key: string, kind: string, subject: string, body: string, extra: Record<string, unknown> = {}) => ({ key, channel: 'in_app', purpose: 'service', kind, subject, body, dismissible: true, ...extra })
+export const IN_APP_TEMPLATES = [
+  inApp('checklist-start', 'checklist', 'Your readiness checklist', 'Four steps from an objective to delivery. Each one unlocks the next; you can stop and come back at any point.', { steps: READINESS_STEPS }), // no CTA: the next action and the empty state already offer the first step
+  inApp('checklist-progress', 'checklist', 'Your readiness checklist', 'Where your objective stands. Pick up the next open step.', { steps: READINESS_STEPS, ctaLabel: 'Open your journey', ctaHref: '{{journeyHref}}' }),
+  inApp('banner-approved', 'banner', 'Your proposal is approved', 'Review the approved version and accept it to start delivery. The approved version cannot change.', { ctaLabel: 'Review and accept', ctaHref: '{{approvedHref}}?tab=proposal' }),
+  inApp('banner-welcome-back', 'banner', 'Welcome back', 'You have been here before, so we kept your place. Your saved answers are exactly as you left them.', { ctaLabel: 'Continue', ctaHref: '{{journeyHref}}' }),
+  inApp('banner-journey-recommend', 'banner', 'Your recommendation is ready', 'Check the evidence and the missing information before you prepare a draft proposal for {{objective}}.', { ctaLabel: 'Open the recommendation', ctaHref: '{{journeyHref}}?tab=recommendation' }),
+  inApp('banner-journey-deliver', 'banner', 'Record your first result', 'When you have a measured value, record it against the baseline on the Delivery tab.', { ctaLabel: 'Open delivery', ctaHref: '{{journeyHref}}?tab=delivery' }),
+  inApp('card-academy-guide', 'card', 'Planning a first customer academy', 'Start with one audience and three courses that replace your most repeated onboarding call. Launch, measure completion, then expand.', { ctaLabel: 'See what we ask', ctaHref: '/explore/improve-education' }),
+  inApp('card-skilljar-health', 'card', 'What a Skilljar health check covers', 'Learning-path structure, enrolment triggers, SSO provisioning and whether completion events reach your CS platform.', { ctaLabel: 'Open your journey', ctaHref: '{{journeyHref}}' }),
+  inApp('nba-customer-evidence', 'next_best_action', 'Show what changed', 'Recording a measured result against the baseline is what turns delivery into an outcome.', { ctaLabel: 'Record a result', ctaHref: '{{journeyHref}}?tab=delivery' }),
+  inApp('card-migration-interest', 'card', 'Moving CS platforms: what to check first', 'Because you looked at migrating platforms: start with object mapping and reconciliation reports, so history survives the move.', { ctaLabel: 'Explore migration', ctaHref: '/explore/migrate-platform' }),
+  inApp('nba-ae-pathway', 'next_best_action', 'Prepare a pathway before the call', 'Run discovery in the AE desk in the customer\u2019s own words; the pathway is ready when they are.', { ctaLabel: 'Start from an objective', ctaHref: '/#objectives' }),
+  inApp('nba-consultant-sweep', 'next_best_action', 'Remind customers with unfinished assessments', 'The reminder sweep previews a service email only for customers who opted in, at most once a week.', { ctaLabel: 'Open customers', ctaHref: '/internal' }),
+  inApp('card-partner-scope', 'card', 'What is shared with you', 'You can read and answer the one journey shared with you. Proposals, pricing and the rest of the organisation stay private.'),
+  inApp('nba-approver-checks', 'next_best_action', 'Before you approve', 'Check scope against the recommendation and that pricing is labelled fictional. You cannot approve a version you wrote.', { ctaLabel: 'Open approvals', ctaHref: '/internal/approvals' }),
+  inApp('tooltip-outcomes', 'tooltip', 'How outcomes are measured', 'Each outcome has a baseline, a target and a measurement period. Demo data is labelled, and no improvement is claimed without a baseline.', { anchor: 'outcomes' }),
+  inApp('tooltip-journeys', 'tooltip', 'Why this order?', 'Journeys at the stages that need you most are listed first and marked Focus. Nothing is hidden; only the order changes.', { anchor: 'journeys' }),
+  inApp('notification-messages', 'notification', 'You have new messages', 'Updates on your proposals and help requests are in Messages.', { ctaLabel: 'Open messages', ctaHref: '/workspace/messages' }),
+]
+
 export const ENGAGEMENT_TEMPLATES = [
   { key: 'resume-reminder', channel: 'email', purpose: 'service', subject: 'Your {{objective}} assessment is saved', body: 'Hi {{name}}, you started an assessment for {{objective}}. Your answers are saved; continue where you left off: {{link}}' },
   { key: 'approver-review', channel: 'internal', purpose: 'transactional', subject: 'Draft proposal ready for review: {{objective}}', body: '{{name}}, version {{version}} of a draft proposal is waiting for commercial review.' },
@@ -154,6 +181,14 @@ export const ENGAGEMENT_TEMPLATES = [
   { key: 'proposal-approved', channel: 'portal', purpose: 'transactional', subject: 'Proposal approved', body: 'Version {{version}} of your proposal for {{objective}} is approved and ready for your review.' },
   { key: 'proposal-changes-requested', channel: 'portal', purpose: 'transactional', subject: 'Changes requested: {{objective}}', body: 'Commercial review returned version {{version}} for changes: {{comment}} Revise the draft (this creates a new version) and submit it again.' },
   { key: 'proposal-declined', channel: 'portal', purpose: 'transactional', subject: 'Proposal declined: {{objective}}', body: 'Commercial review declined version {{version}}: {{comment}} The declined version is kept unchanged; you can prepare a new draft from the recommendation.' },
+  // ---- M10 multichannel: one help request, one template per channel (rule help-request-route lists them)
+  { key: 'help-requested-ack', channel: 'portal', purpose: 'transactional', subject: 'Help requested: {{objective}}', body: 'We passed your request to the consultant assigned to your organisation. {{note}}' },
+  { key: 'help-requested-notice', channel: 'in_app', purpose: 'transactional', kind: 'notification', subject: 'Help is on the way', body: 'Your consultant has been told. You can keep working; nothing is locked while you wait.' },
+  { key: 'help-requested-consultant', channel: 'internal', purpose: 'transactional', anchor: 'consultant', subject: 'Help requested by {{customer}}: {{objective}}', body: '{{name}}, {{customer}} asked for help on {{objective}}. Open the journey: {{link}}' },
+  { key: 'help-requested-ae', channel: 'internal', purpose: 'transactional', anchor: 'gainsight_ae', subject: 'Account help requested: {{objective}}', body: '{{name}}, a customer on your account asked for help on {{objective}}.' },
+  { key: 'help-requested-email', channel: 'email', purpose: 'service', subject: 'Your help request about {{objective}}', body: 'Hi {{name}}, your consultant has been told and will reply in the portal. Your journey: {{link}}' },
+  // ---- M10 in-app engagement components (channel in_app; chosen by rules with action show_engagement)
+  ...IN_APP_TEMPLATES,
 ]
 
 const A = (type: string, label: string, extra: Record<string, unknown> = {}) => ({ type, label, ...extra })
@@ -171,6 +206,34 @@ export const RULES = [
   { ruleId: 'resume-reminder-email', name: 'Incomplete assessment: service email', trigger: 'assessment_incomplete', priority: 40, conditions: { all: [{ ctx: 'daysSinceUpdate', op: 'gte', value: 3 }, { ctx: 'serviceEmailOptIn', op: 'eq', value: true }] }, action: A('send_email', 'Resume reminder', { templateKey: 'resume-reminder' }), channel: 'email', frequency: { cap: 1, windowHours: 168 } },
   { ruleId: 'proposal-approved-accept', name: 'Proposal approved: review and accept', trigger: 'portal_visit', priority: 55, conditions: { ctx: 'approvedAwaitingAcceptance', op: 'gt', value: 0 }, eligibility: { roles: ['customer', 'prospect'] }, action: A('show_next_action', 'Review and accept your approved proposal', { href: '{{approvedHref}}?tab=proposal' }), channel: 'portal', description: 'Board 07: proposal approved, recipient authorised, show review and acceptance.' },
   { ruleId: 'ae-service-catalogue', name: 'Gainsight AE: services by deal situation', trigger: 'portal_visit', priority: 20, conditions: null, eligibility: { roles: ['gainsight_ae'] }, action: A('show_content', 'Services by deal situation', { contentKey: 'ae-catalogue' }), channel: 'portal' },
+]
+// ---- M10: multichannel routing and in-app engagement rules (placement + show_engagement + template)
+const E = (templateKey: string) => ({ type: 'show_engagement', templateKey })
+const ONCE_DISMISSED = { cap: 100, windowHours: 24, perUser: true, suppressAfterDismiss: true }
+const OV = { ctx: 'view', op: 'eq', value: 'overview' }
+const JV = { ctx: 'view', op: 'eq', value: 'journey' }
+export const M10_RULES = [
+  { ruleId: 'help-request-route', name: 'Help requested: route to consultant, confirm to customer', trigger: 'help_requested', priority: 50, conditions: null, eligibility: { roles: ['customer', 'prospect'] },
+    action: { type: 'notify_reviewer', label: 'Route help request', templateKey: 'help-requested-ack', templateKeys: ['help-requested-notice', 'help-requested-consultant', 'help-requested-ae', 'help-requested-email'] }, channel: 'internal', frequency: { cap: 3, windowHours: 168 },
+    description: 'Board 15: one event, one decision, several channels. Portal message and in-app notice to the customer; internal notice to delegated consultants; email preview only with the service-email preference.' },
+  { ruleId: 'checklist-readiness-start', name: 'Readiness checklist (no objective yet)', trigger: 'portal_visit', placement: 'checklist', priority: 30, conditions: { all: [OV, { ctx: 'activeJourneys', op: 'eq', value: 0 }] }, eligibility: { roles: ['prospect'] }, action: E('checklist-start'), channel: 'in_app', frequency: ONCE_DISMISSED },
+  { ruleId: 'checklist-readiness', name: 'Readiness checklist (journey in progress)', trigger: 'portal_visit', placement: 'checklist', priority: 20, conditions: { all: [OV, { ctx: 'activeJourneys', op: 'gt', value: 0 }] }, eligibility: { roles: ['prospect'] }, action: E('checklist-progress'), channel: 'in_app', frequency: ONCE_DISMISSED },
+  { ruleId: 'banner-proposal-approved', name: 'Banner: approved proposal waiting for acceptance', trigger: 'portal_visit', placement: 'banner', priority: 50, conditions: { all: [OV, { ctx: 'approvedAwaitingAcceptance', op: 'gt', value: 0 }] }, eligibility: { roles: ['customer', 'prospect'] }, action: E('banner-approved'), channel: 'in_app', frequency: ONCE_DISMISSED },
+  { ruleId: 'banner-returning-customer', name: 'Banner: returning customer (consented activity)', trigger: 'portal_visit', placement: 'banner', priority: 30, conditions: { all: [OV, { ctx: 'returningVisit', op: 'eq', value: true }, { ctx: 'existingCustomer', op: 'eq', value: true }] }, eligibility: { roles: ['customer'], consent: 'performance' }, action: E('banner-welcome-back'), channel: 'in_app', frequency: { cap: 3, windowHours: 24, perUser: true, maxImpressions: 20, suppressAfterDismiss: true } },
+  { ruleId: 'journey-recommend-banner', name: 'Journey banner: recommendation ready', trigger: 'portal_visit', placement: 'banner', priority: 30, conditions: JV, eligibility: { roles: ['customer', 'prospect', 'gainsight_ae', 'consultant'], stages: ['recommend'] }, action: E('banner-journey-recommend'), channel: 'in_app', frequency: ONCE_DISMISSED },
+  { ruleId: 'journey-deliver-banner', name: 'Journey banner: record the first result', trigger: 'portal_visit', placement: 'banner', priority: 30, conditions: JV, eligibility: { roles: ['customer', 'consultant'], stages: ['deliver'] }, action: E('banner-journey-deliver'), channel: 'in_app', frequency: ONCE_DISMISSED },
+  { ruleId: 'web-migration-interest', name: 'Card: consented interest in migration', trigger: 'portal_visit', placement: 'card', priority: 40, conditions: { all: [OV, { ctx: 'recentAssets', op: 'includes', value: 'objective_migrate-platform' }] }, eligibility: { consent: 'performance' }, action: E('card-migration-interest'), channel: 'in_app', frequency: { cap: 5, windowHours: 24, perUser: true, suppressAfterDismiss: true },
+    description: 'Website personalisation: uses a behavioural event (objective page viewed) only with performance-cookie consent.' },
+  { ruleId: 'card-prospect-academy', name: 'Card: first academy guide (prospects)', trigger: 'portal_visit', placement: 'card', priority: 20, conditions: OV, eligibility: { roles: ['prospect'] }, action: E('card-academy-guide'), channel: 'in_app', frequency: ONCE_DISMISSED },
+  { ruleId: 'card-customer-evidence', name: 'Next best action: record outcome evidence (customers in delivery)', trigger: 'portal_visit', placement: 'card', priority: 25, conditions: { all: [OV, { ctx: 'inDelivery', op: 'gt', value: 0 }] }, eligibility: { roles: ['customer'] }, action: E('nba-customer-evidence'), channel: 'in_app', frequency: ONCE_DISMISSED },
+  { ruleId: 'card-customer-skilljar', name: 'Card: Skilljar health check (education customers)', trigger: 'portal_visit', placement: 'card', priority: 20, conditions: { all: [OV, { ctx: 'objectiveKeys', op: 'includes', value: 'improve-education' }] }, eligibility: { roles: ['customer'] }, action: E('card-skilljar-health'), channel: 'in_app', frequency: ONCE_DISMISSED },
+  { ruleId: 'card-ae-pathway', name: 'Next best action: prepare a pathway (AE)', trigger: 'portal_visit', placement: 'card', priority: 20, conditions: OV, eligibility: { roles: ['gainsight_ae'] }, action: E('nba-ae-pathway'), channel: 'in_app', frequency: ONCE_DISMISSED },
+  { ruleId: 'card-consultant-sweep', name: 'Next best action: reminder sweep (consultant)', trigger: 'portal_visit', placement: 'card', priority: 20, conditions: OV, eligibility: { roles: ['consultant'] }, action: E('nba-consultant-sweep'), channel: 'in_app', frequency: ONCE_DISMISSED },
+  { ruleId: 'card-partner-scope', name: 'Card: what is shared (partner)', trigger: 'portal_visit', placement: 'card', priority: 20, conditions: OV, eligibility: { roles: ['partner'] }, action: E('card-partner-scope'), channel: 'in_app', frequency: ONCE_DISMISSED },
+  { ruleId: 'card-approver-checks', name: 'Next best action: before you approve (approver)', trigger: 'portal_visit', placement: 'card', priority: 20, conditions: OV, eligibility: { roles: ['approver'] }, action: E('nba-approver-checks'), channel: 'in_app', frequency: ONCE_DISMISSED },
+  { ruleId: 'tooltip-outcomes', name: 'Tooltip: how outcomes are measured', trigger: 'portal_visit', placement: 'tooltip', priority: 20, conditions: { all: [OV, { ctx: 'modules', op: 'includes', value: 'outcomes' }] }, eligibility: { roles: ['customer'] }, action: E('tooltip-outcomes'), channel: 'in_app', frequency: ONCE_DISMISSED },
+  { ruleId: 'tooltip-journeys', name: 'Tooltip: why journeys are ordered', trigger: 'portal_visit', placement: 'tooltip', priority: 10, conditions: { all: [OV, { ctx: 'modules', op: 'includes', value: 'journeys' }] }, action: E('tooltip-journeys'), channel: 'in_app', frequency: ONCE_DISMISSED },
+  { ruleId: 'notification-unread', name: 'Notification: unread messages', trigger: 'portal_visit', placement: 'notification', priority: 10, conditions: { all: [OV, { ctx: 'unreadMessages', op: 'gt', value: 0 }] }, action: E('notification-messages'), channel: 'in_app', frequency: { cap: 50, windowHours: 24, perUser: true } },
 ]
 /** A draft rule for the administrator scenario: simulated, then published. */
 export const DRAFT_RULES = [

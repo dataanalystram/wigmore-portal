@@ -192,3 +192,81 @@ UNTESTED (reason):
 - A manual screen-reader pass (VoiceOver/NVDA): axe and keyboard checks are automated only.
 - Real browsers other than Playwright Chromium (Safari, Firefox, real phones).
 - Email delivery: preview adapter only, by design.
+
+
+## M10: Personalisation and engagement completion: complete in CI (run 52858060005)
+
+Scope: Ram's ten M10 requirements (personalisation configuration, persona experiences, website personalisation,
+in-app engagement, multichannel, evidence, end-to-end coverage, design and accessibility, security and regression,
+delivery boundaries). Requirement-by-requirement status: `docs/COVERAGE-MATRIX.md` (68 done with ci evidence, 4 partial, 5 simulated by design, 4 requires mark, 3 untested of 84 rows).
+
+**Implemented:**
+- Payload-configurable rules gain `placement` (next action, content, banner, tooltip, checklist, card, notification),
+  `frequency` (cap per window, cooldown, max impressions, suppress after dismiss) and a performance-consent gate;
+  `engagement-templates` gain in-app kinds, anchors, CTAs, dismissibility and checklist steps. Migration
+  `20261230_220000_m10_engagement` (hand-reviewed) with its Payload schema snapshot.
+- Rule preview: every rule's eligibility gates and leaf conditions with the value seen; refusals name the reason
+  (audience, consent, suppression).
+- Persona experiences for prospect, customer, Gainsight AE, consultant, partner and approver: modules, order, headline,
+  lead, recommended card, next action and focus stages from authorised facts.
+- Website personalisation on the existing architecture: the website's `/track` contract and `wig_consent` format
+  mirrored in the portal; events stored as `web:*` journey events; no CDP, website repository untouched
+  (`docs/WEBSITE-PERSONALISATION.md`).
+- One reusable `Engagement` component (toggletip, banner, checklist, notification, card); impressions, clicks,
+  dismissals and completions recorded against the decision correlation id.
+- Multichannel: one help request → portal message and in-app notice to the customer, internal notice to the delegated
+  consultant, email preview or suppression by preference and consent; dedupe per event, journey, rule, template,
+  channel, recipient and period.
+- Evidence view `/internal/evidence`: decisions with rule versions and reasons, impressions, interactions, dismissals,
+  completions and channel deliveries, filtered, in the actor's RLS scope.
+- `docs/INTERACTION-INVENTORY.md` (crawl of 17 pages × 9 personas), `docs/COVERAGE-MATRIX.md`,
+  `docs/DECISION-REGISTER.md` (18 leadership decisions), design review rounds 1–2.
+- CI: `migration-snapshot` job (Payload `migrate:create` must generate nothing); e2e-m10 in Chromium (full) and Firefox
+  and WebKit (core subset); evidence artifact carries `screenshots/m10/<browser>/` and `interactions.json`.
+
+**This pass (after commit 17fa276):**
+- e2e waits for hydration before keyboard input (multichannel notice dismiss failed when Enter landed before hydration);
+  evidence outcome select widened ("Any outcome" was clipped at desktop).
+- gitleaks: a sentence in `docs/DECISION-REGISTER.md` read as a generic API key (prose, entropy 3.5). Reworded; that one
+  reviewed fingerprint is in `.gitleaksignore` because the commit is in history. No rule or path allowlisted.
+- Payload migration snapshot regenerated in CI (run 52853576986): the SQL Payload generated was the hand-written M10
+  migration's 24 statements, so the snapshot was committed and drift now fails CI.
+- `npm audit` gate: js-yaml 4.3.2 → 4.3.3 (GHSA-2xrw-5p2q-h55j, high, published 30 Dec 2026 21:02 UTC), a transitive
+  patch inside `^4.1.0` (lockfile only; no direct dependency changed).
+- Design round 2 (screenshots of run 52850708857): see `docs/DESIGN-REVIEW.md` M10.
+- Interaction inventory found one broken control: **Correct** on the discovery summary opened the saved position, not
+  the question. It now opens that question (`?q=`), asserted by e2e. Evidence trigger, outcome and days filters, which
+  were only rendered, are now exercised.
+- WebKit: see the documented difference below.
+
+**Path to green:**
+| Run | Commit | Result | What it showed / what changed |
+|---|---|---|---|
+| 52848252390 | bb191d6 | failure | first M10 e2e run |
+| 52848550220 | 17fa276 | `test` failed: m10 Chromium 12/14 | notice dismissed before hydration; "Any outcome" clipped → waits for hydration, wider select (b7166ce) |
+| 52850708857 | b7166ce | `secrets-scan` failed; m10 Chromium 14/14, Firefox 9/9, WebKit 8/9 | gitleaks false positive; WebKit reported cancelled prefetches on `/internal` as uncaught errors → reword + fingerprint; wait for idle before leaving (41d0b85) |
+| 52853576986 | 41d0b85 | `migration-snapshot` failed (expected: no snapshot yet), WebKit 8/9 | the same WebKit error moved to `/workspace/messages` (second failed attempt to avoid it) → documented WebKit difference; snapshot committed (d601224) |
+| 52855775438 | d601224 | `dependencies` failed; everything else green (m10 Chromium 14/14, Firefox 9/9, WebKit 9/9 with 0 prefetch lines) | new js-yaml advisory → lockfile patch; docs, inventory and screenshots |
+| **52858060005** | **47a058e** | **all green**: secrets-scan, dependencies, static-analysis, migration-snapshot, test (WebKit 0 prefetch lines) | final PR head evidence; inventory regenerated from its `interactions.json` (identical to 52855775438) |
+| see "M10 baseline" | merge of PR #1 (main) | recorded after the merge | merge of PR #1 |
+
+**Counts in run 52858060005 (job `test`):** unit 56/56, contract 27/27, guard 5/5, DB as `portal_app` 32/32 (25 + 7),
+headers/CSP 174/174, client bundle scan clean, e2e Chromium 35/35, e2e-m10 Chromium full 14/14, e2e-faults 3/3,
+e2e-m10 Firefox core 9/9, e2e-m10 WebKit core 9/9.
+
+**Documented browser-specific difference (WebKit):** Playwright's WebKit on Linux reports a Next.js RSC prefetch
+(`?_rsc=`) that a navigation cancels as an uncaught "… due to access control checks." error. Chromium and Firefox report
+nothing for the same steps. Two attempts to avoid it by waiting for the network to go idle only moved it to the next page
+left mid-prefetch (runs 52850708857, 52853576986), so per the stop rule it is now counted, not chased: the console check
+in WebKit sets aside that exact message shape and writes every instance to `e2e-m10-webkit-console.json`
+(`webkitPrefetchAborts`); any other error still fails. It is intermittent: run 52855775438 had 0 such lines, run 52858060005 had 0. Whether real Safari does
+the same is UNTESTED.
+
+UNTESTED (reason):
+- Real Safari, real phones and tablets: CI has Playwright WebKit on Linux only, which is not Safari.
+- A manual screen-reader pass (VoiceOver/NVDA): axe and keyboard checks are automated only.
+- Payload admin UI flows (editing a rule or template in `/admin`) under its CSP: only the link is checked.
+- Real Keycloak sign-in: no realm or client (DR-A1). Real email delivery: preview adapter only (DR-P4).
+- Behind a real trusted proxy (`PORTAL_TRUSTED_PROXY=enabled`): unit-tested only.
+- The 35 older e2e tests in Firefox and WebKit: only the e2e-m10 core subset runs there.
+- `docker compose up`: no Docker in the sandbox; CI uses service containers.

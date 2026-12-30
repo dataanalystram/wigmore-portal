@@ -1,7 +1,7 @@
 import type { CollectionConfig, Field } from 'payload'
 import { safeParse, v, type V } from '../lib/validate'
 import { adminField, hasRole, isAdmin, isEditorOrAdmin, publishedOrStaff, runtimeOrStaff } from '../access/payloadAccess'
-import { ALLOWED_ACTIONS, TRIGGERS } from '../engine/decision'
+import { ALLOWED_ACTIONS, CHANNELS, PLACEMENTS, TRIGGERS } from '../engine/decision'
 
 const OPS = ['eq', 'neq', 'in', 'includes', 'answered', 'unknown', 'gt', 'gte', 'lt', 'lte', 'exists'] as const
 const conditionSchema: V<unknown> = v.lazy(() => v.union([
@@ -9,13 +9,23 @@ const conditionSchema: V<unknown> = v.lazy(() => v.union([
   v.object({ q: v.string({ min: 1, max: 60 }), op: v.enum(OPS), value: v.optional(v.unknown()) }),
   v.object({ ctx: v.string({ min: 1, max: 40 }), op: v.enum(OPS), value: v.optional(v.unknown()) }),
 ]))
-export const actionSchema = v.object({ type: v.enum(ALLOWED_ACTIONS), label: v.optional(v.string({ max: 120 })), href: v.optional(v.string({ max: 200, pattern: /^(\/(?!\/)[\w\-/#?=&.]*|\{\{(resumeHref|journeyHref|delayedHref|approvedHref)\}\}[\w\-/#?=&.]*)$/ })), contentKey: v.optional(v.string({ max: 80 })), templateKey: v.optional(v.string({ max: 80 })) })
+export const actionSchema = v.object({ type: v.enum(ALLOWED_ACTIONS), label: v.optional(v.string({ max: 120 })), href: v.optional(v.string({ max: 200, pattern: /^(\/(?!\/)[\w\-/#?=&.]*|\{\{(resumeHref|journeyHref|delayedHref|approvedHref)\}\}[\w\-/#?=&.]*)$/ })), contentKey: v.optional(v.string({ max: 80 })), templateKey: v.optional(v.string({ max: 80 })), templateKeys: v.optional(v.array(v.string({ max: 80 }), { max: 6 })), placement: v.optional(v.enum(PLACEMENTS)) })
 const jsonValidator = (schema: V<unknown>, optional = true) => (val: unknown) => {
   if (val === null || val === undefined || val === '') return optional ? true : 'Required'
   const r = safeParse(schema, val)
   return r.success ? true : `Invalid: ${r.issue}`
 }
-export const validators = { condition: jsonValidator(conditionSchema), action: jsonValidator(actionSchema, false), fallback: jsonValidator(actionSchema) }
+// M10: frequency controls, audience/eligibility and checklist steps are validated JSON, so an administrator configures
+// them in Payload without code changes and a malformed value is refused on save.
+const roleList = v.array(v.string({ max: 40 }), { max: 10 })
+export const frequencySchema = v.object({ cap: v.number({ min: 1, max: 1000, int: true }), windowHours: v.number({ min: 1, max: 24 * 366, int: true }), perUser: v.optional(v.boolean()),
+  cooldownHours: v.optional(v.number({ min: 0, max: 24 * 366, int: true })), maxImpressions: v.optional(v.number({ min: 0, max: 100000, int: true })), suppressAfterDismiss: v.optional(v.boolean()) })
+export const eligibilitySchema = v.object({ roles: v.optional(roleList), stages: v.optional(roleList), orgKinds: v.optional(roleList), consent: v.optional(v.nullable(v.enum(['performance'] as const))) })
+const stepsSchema = v.array(v.object({ key: v.string({ min: 1, max: 40 }), label: v.string({ min: 1, max: 120 }), done: conditionSchema }), { max: 12 })
+const ctaHrefPattern = /^(\/(?!\/)[\w\-/#?=&.]*|\{\{(resumeHref|journeyHref|delayedHref|approvedHref)\}\}[\w\-/#?=&.]*)$/
+export const validators = { condition: jsonValidator(conditionSchema), action: jsonValidator(actionSchema, false), fallback: jsonValidator(actionSchema),
+  frequency: jsonValidator(frequencySchema), eligibility: jsonValidator(eligibilitySchema), steps: jsonValidator(stepsSchema),
+  ctaHref: (val: unknown) => (val === null || val === undefined || val === '' ? true : typeof val === 'string' && val.length <= 200 && ctaHrefPattern.test(val) ? true : 'Use a portal path (/…) or a {{journeyHref}}-style placeholder') }
 
 const key: Field = { name: 'key', type: 'text', required: true, unique: true, index: true, admin: { description: 'Stable identifier used by journeys and logs. Do not rename once published.' } }
 const ontologyRef: Field = { name: 'ontologyRef', type: 'text', admin: { position: 'sidebar', description: 'Reference to the Axiom ontology concept. Placeholder until the ontology owner confirms names (Requires Mark).' } }
@@ -73,9 +83,10 @@ export const PersonalizationRules = configCollection({
     { name: 'lifecycle', type: 'select', defaultValue: 'active', options: ['active', 'disabled'], admin: { position: 'sidebar' } },
     { name: 'trigger', type: 'select', required: true, options: [...TRIGGERS] },
     { name: 'conditions', type: 'json', validate: validators.condition }, { name: 'priority', type: 'number', required: true, defaultValue: 0 },
-    { name: 'eligibility', type: 'json', admin: { description: '{"roles":["customer"],"stages":["discover"],"orgKinds":["customer"]}' } },
-    { name: 'action', type: 'json', required: true, validate: validators.action }, { name: 'channel', type: 'select', required: true, defaultValue: 'portal', options: ['portal', 'internal', 'email'] },
-    { name: 'fallback', type: 'json', validate: validators.fallback }, { name: 'frequency', type: 'json', admin: { description: '{"cap":1,"windowHours":168}' } },
+    { name: 'eligibility', type: 'json', validate: validators.eligibility, admin: { description: 'Audience and eligibility: {"roles":["customer"],"stages":["discover"],"orgKinds":["customer"],"consent":"performance"}. consent=performance: the rule uses behavioural data and is eligible only with performance-cookie consent.' } },
+    { name: 'action', type: 'json', required: true, validate: validators.action }, { name: 'channel', type: 'select', required: true, defaultValue: 'portal', options: [...CHANNELS] },
+    { name: 'placement', type: 'select', options: [...PLACEMENTS], admin: { description: 'Where the selected experience shows: next_action and content are the overview slots; banner, tooltip, checklist, card and notification are in-app engagement placements. Empty: derived from the action type.' } },
+    { name: 'fallback', type: 'json', validate: validators.fallback }, { name: 'frequency', type: 'json', validate: validators.frequency, admin: { description: 'Frequency controls: {"cap":1,"windowHours":168,"perUser":true,"cooldownHours":24,"maxImpressions":5,"suppressAfterDismiss":true}' } },
     { name: 'effectiveFrom', type: 'date' }, { name: 'effectiveTo', type: 'date' }, { name: 'rolledBackFrom', type: 'number', admin: { readOnly: true, position: 'sidebar' } }, owner,
   ],
   hooks: { beforeChange: [({ data, originalDoc }) => {
@@ -95,9 +106,15 @@ export const ContentVariants = configCollection({
 
 export const EngagementTemplates = configCollection({
   slug: 'engagement-templates', access: { read: runtimeOrStaff }, admin: { useAsTitle: 'key' },
-  fields: [key, { name: 'channel', type: 'select', required: true, options: ['portal', 'internal', 'email'] },
+  fields: [key, { name: 'channel', type: 'select', required: true, options: [...CHANNELS] },
     { name: 'purpose', type: 'select', required: true, options: ['transactional', 'service', 'marketing'], admin: { description: 'marketing requires explicit consent (none seeded).' } },
-    { name: 'subject', type: 'text', required: true }, { name: 'body', type: 'textarea', required: true, admin: { description: 'Placeholders: {{name}} {{objective}} {{link}}' } }],
+    // M10 in-app engagement: one template model for messages and in-app components, reusable across journeys.
+    { name: 'kind', type: 'select', defaultValue: 'message', options: ['message', 'banner', 'tooltip', 'checklist', 'notification', 'card', 'next_best_action'], admin: { description: 'How the template renders. message: inbox/email/internal notice; the others are in-app components chosen by a rule with action show_engagement.' } },
+    { name: 'subject', type: 'text', required: true }, { name: 'body', type: 'textarea', required: true, admin: { description: 'Placeholders: {{name}} {{objective}} {{link}}' } },
+    { name: 'anchor', type: 'text', admin: { description: 'Tooltip: the workspace module it explains (e.g. outcomes, journeys). Internal notice: its audience (consultant or gainsight_ae).' } },
+    { name: 'ctaLabel', type: 'text' }, { name: 'ctaHref', type: 'text', validate: validators.ctaHref },
+    { name: 'dismissible', type: 'checkbox', defaultValue: true },
+    { name: 'steps', type: 'json', validate: validators.steps, admin: { description: 'Checklist only: [{"key":"objective","label":"Choose an objective","done":{"ctx":"activeJourneys","op":"gt","value":0}}]' } }],
 })
 
 export const Packages = configCollection({

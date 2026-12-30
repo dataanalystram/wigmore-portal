@@ -8,8 +8,12 @@ import { canContribute } from '@/portal/types'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Discovery' }
-export default async function Discover({ params }: { params: Promise<{ id: string }> }) {
+export default async function Discover({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ q?: string }> }) {
   const { id } = await params
+  // "Correct" on the summary links here with ?q=<qid>: open that question. Only a qid of this set is honoured (the runner
+  // ignores anything it cannot find among the visible questions); otherwise the saved position.
+  const { q } = await searchParams
+  const wanted = typeof q === 'string' && /^[a-z0-9_]{1,64}$/.test(q) ? q : null
   const actor = await getActor()
   if (!actor) redirect(`/sign-in?next=/workspace/journeys/${id}/discover`)
   const d = await loadJourney(actor, id)
@@ -24,7 +28,7 @@ export default async function Discover({ params }: { params: Promise<{ id: strin
           {d.journey.objective_text && <p className="lead">“{d.journey.objective_text}”</p>}
         </header>
         {locked && <div className="callout" style={{ marginBottom: 24 }} data-testid="discovery-locked"><h4>Read only</h4><p>Answers are locked once a proposal is in commercial review, or your role views this journey without editing.</p></div>}
-        <Discovery journeyId={id} qs={d.qs} initial={d.answers} startAt={d.journey.current_qid} locked={locked} />
+        <Discovery journeyId={id} qs={d.qs} initial={d.answers} startAt={wanted ?? d.journey.current_qid} locked={locked} />
       </div>
     </Shell>
   )

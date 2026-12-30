@@ -110,11 +110,32 @@ export async function outcomes(t: Tx, journeyId: string) {
   return (await t.query('SELECT * FROM portal.outcomes WHERE journey_id = $1 ORDER BY metric', [journeyId])).rows
 }
 export async function recentEvents(t: Tx, limit = 12) {
-  return (await t.query(`SELECT e.event, e.data, e.at, e.journey_id, p.display_name AS by FROM portal.journey_events e LEFT JOIN portal.people_in_scope p ON p.id = e.actor ORDER BY e.at DESC, e.id DESC LIMIT $1`, [limit])).rows
+  // Activity feed: journey events only. Consented behavioural events (web:*) and engagement interactions are evidence,
+  // not activity, and never appear in a feed other people see.
+  return (await t.query(`SELECT e.event, e.data, e.at, e.journey_id, p.display_name AS by FROM portal.journey_events e LEFT JOIN portal.people_in_scope p ON p.id = e.actor
+    WHERE e.event NOT LIKE 'web:%' AND e.event NOT LIKE 'engagement\\_%' ORDER BY e.at DESC, e.id DESC LIMIT $1`, [limit])).rows
+}
+
+/**
+ * Exposure for frequency controls (M10): selections from the decision log (per journey and per person) and this
+ * person's engagement impressions and dismissals from journey_events, over the last 400 days at most.
+ */
+export type ExposureRows = { selected: { rule_id: string; at: string; journey_id: string | null; actor: string | null }[]; byRule: Record<string, { impressions: number; dismissed: boolean }> }
+export async function exposureRows(t: Tx, principal: string, journeyId: string | null): Promise<ExposureRows> {
+  const selected = (await t.query(`SELECT rule_id, at, journey_id, actor FROM portal.decision_logs WHERE outcome IN ('selected','fallback') AND rule_id IS NOT NULL
+    AND at > now() - interval '400 days' AND (actor = $1 OR ($2::uuid IS NOT NULL AND journey_id = $2)) ORDER BY at DESC LIMIT 2000`, [principal, journeyId])).rows
+  const ev = (await t.query(`SELECT data->>'ruleId' AS rule_id, count(*) FILTER (WHERE event = 'engagement_impression')::int AS impressions, bool_or(event IN ('engagement_dismissed','engagement_completed')) AS dismissed
+    FROM portal.journey_events WHERE actor = $1 AND event IN ('engagement_impression','engagement_dismissed','engagement_completed') AND at > now() - interval '400 days' GROUP BY 1`, [principal])).rows
+  return { selected: selected.map((r) => ({ ...r, at: new Date(r.at).toISOString() })), byRule: Object.fromEntries(ev.map((r) => [r.rule_id, { impressions: r.impressions, dismissed: !!r.dismissed }])) }
+}
+
+/** Consented behavioural events of this person (web:* rows written by /portal-api/track), newest first. */
+export async function behaviour(t: Tx, principal: string, days = 30) {
+  return (await t.query(`SELECT event, data->>'assetKey' AS asset_key, at FROM portal.journey_events WHERE actor = $1 AND event LIKE 'web:%' AND at > now() - make_interval(days => $2) ORDER BY at DESC LIMIT 100`, [principal, days])).rows as { event: string; asset_key: string; at: Date }[]
 }
 
 /** Engagement with duplicate prevention: UNIQUE dedupe_key; a repeat returns false and sends nothing. */
-export async function engage(t: Tx, e: { orgId: string; journeyId: string | null; recipient: string | null; channel: 'portal' | 'internal' | 'email'; templateKey: string; ruleId?: string | null; ruleVersion?: number | null; purpose: 'transactional' | 'service' | 'marketing'; status: 'delivered' | 'suppressed' | 'previewed'; reason?: string; subject?: string; body?: string; dedupeKey: string }) {
+export async function engage(t: Tx, e: { orgId: string; journeyId: string | null; recipient: string | null; channel: 'portal' | 'in_app' | 'internal' | 'email'; templateKey: string; ruleId?: string | null; ruleVersion?: number | null; purpose: 'transactional' | 'service' | 'marketing'; status: 'delivered' | 'suppressed' | 'previewed'; reason?: string; subject?: string; body?: string; dedupeKey: string }) {
   const r = await t.query(`INSERT INTO portal.engagements (org_id, journey_id, recipient, channel, template_key, rule_id, rule_version, purpose, status, reason, subject, body, dedupe_key)
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT (dedupe_key) DO NOTHING RETURNING id`,
     [e.orgId, e.journeyId, e.recipient, e.channel, e.templateKey, e.ruleId ?? null, e.ruleVersion ?? null, e.purpose, e.status, e.reason ?? null, e.subject ?? null, e.body ?? null, e.dedupeKey])
