@@ -47,7 +47,8 @@ jobs:
       - run: pipx run semgrep==1.183.0 scan --error --metrics=off --config p/typescript --config p/nextjs --config p/owasp-top-ten --config p/nodejs --config p/secrets --exclude src/migrations --exclude src/payload-types.ts --exclude .next
 
   test:
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest moved to 26.04, which Playwright 1.56.1 has no Chromium build for (run 52789674008).
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     services:
       postgres:
@@ -102,7 +103,7 @@ jobs:
       - name: E2E build (development persona profile, local only)
         run: rm -rf .next && PORTAL_DEV_PERSONAS=enabled PORTAL_ENV=ci npx next build
       - name: Playwright browser
-        run: npx playwright install --with-deps chromium || npx playwright install chromium
+        run: npx playwright install --with-deps chromium
       - name: End-to-end scenarios, axe, breakpoints, reduced motion, id/test-id crawler, screenshots
         run: |
           npx tsx src/seed/seed.ts > /dev/null
