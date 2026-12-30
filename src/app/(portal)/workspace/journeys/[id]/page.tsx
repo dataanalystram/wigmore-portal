@@ -4,7 +4,7 @@ import { getActor } from '@/auth/actor'
 import { ActionButton } from '@/components/client'
 import { OutcomeForm, ProposalEditor, ReviewForm } from '@/components/ProposalEditor'
 import { Shell } from '@/components/Shell'
-import { ago, Empty, fmtDate, stageLabel, STAGES, Status } from '@/components/ui'
+import { ago, Empty, fmtDate, stageLabel, STAGES, Status, ownerLabel, withUnit } from '@/components/ui'
 import { outcomeProgress } from '@/engine/outcomes'
 import { loadJourney } from '@/portal/services'
 import { canAuthorProposal, canContribute, has } from '@/portal/types'
@@ -32,7 +32,7 @@ export default async function JourneyPage({ params, searchParams }: { params: Pr
       <div className="container page">
         <header className="page-head">
           <p className="eyebrow"><Link href="/workspace">Overview</Link> / {j.org_name}</p>
-          <div className="row-between"><h1 data-testid="journey-title">{j.objective_text ?? d.objective?.title}</h1><Status s={j.stage} testId="journey-stage" /></div>
+          <div className="row-between"><h1 data-testid="journey-title" className={(j.objective_text ?? '').length > 60 ? 'title-long' : undefined}>{j.objective_text ?? d.objective?.title}</h1><Status s={j.stage} testId="journey-stage" /></div>
           <p className="small muted">{d.objective?.title} · started {fmtDate(j.started_at)} · question set {j.question_set_key} v{j.question_set_version}</p>
           <ol className="row" aria-label="Journey stages" style={{ listStyle: 'none', gap: 6, marginTop: 4 }}>
             {STAGES.map((s, i) => <li key={s} className="mono xs" style={{ color: i <= stageIdx ? 'var(--fg)' : 'var(--dim)' }} aria-current={s === j.stage ? 'step' : undefined}>{i > 0 && <span className="dim">— </span>}{stageLabel(s)}</li>)}
@@ -131,7 +131,7 @@ export default async function JourneyPage({ params, searchParams }: { params: Pr
             <section><div className="section-title"><h2>Milestones</h2></div>
               <div className="panel table-wrap"><table className="table"><thead><tr><th>Milestone</th><th>Workstream</th><th>Owner</th><th>Due</th><th>Status</th>{has(actor, 'consultant') && <th><span className="sr-only">Update</span></th>}</tr></thead><tbody>
                 {d.milestones.map((m: { id: string; title: string; workstream: string; owner_side: string; due_date: string; status: string }) => { const late = m.status !== 'done' && new Date(m.due_date) < new Date(new Date().toDateString()); return (
-                  <tr key={m.id} data-testid={`milestone-${m.id}`}><td>{m.title}</td><td className="muted">{m.workstream}</td><td className="muted">{m.owner_side}</td><td className="num">{fmtDate(m.due_date)}</td><td><Status s={late && m.status !== 'delayed' ? 'delayed' : m.status} /></td>
+                  <tr key={m.id} data-testid={`milestone-${m.id}`}><td>{m.title}</td><td className="muted">{m.workstream}</td><td className="muted">{ownerLabel(m.owner_side)}</td><td className="num">{fmtDate(m.due_date)}</td><td><Status s={late && m.status !== 'delayed' ? 'delayed' : m.status} /></td>
                     {has(actor, 'consultant') && <td>{m.status !== 'done' && <div className="row" style={{ gap: 4 }}><ActionButton className="btn btn-ghost btn-sm" url={`/portal-api/milestones/${m.id}`} body={{ status: 'done' }} testId={`ms-done-${m.id}`} done="Milestone completed">Done</ActionButton>{m.status !== 'delayed' && <ActionButton className="btn btn-ghost btn-sm" url={`/portal-api/milestones/${m.id}`} body={{ status: 'delayed' }} testId={`ms-delay-${m.id}`} done="Marked delayed; the consultant team is notified">Delayed</ActionButton>}</div>}</td>}</tr>) })}
               </tbody></table></div></section>
             <section><div className="section-title"><h2>Outcomes and evidence</h2></div>
@@ -139,7 +139,7 @@ export default async function JourneyPage({ params, searchParams }: { params: Pr
                 <li key={o.id} data-testid={`outcome-${o.id}`} className="stack-sm">
                   <div className="row-between"><h3>{o.metric}</h3><span className="row">{o.is_demo && <span className="fictional">Demo data · not a customer result</span>}<Status s={pr.status} /></span></div>
                   <div className="meter"><div className="meter-track" role="img" aria-label={`Progress ${pr.progress === null ? 'not measured' : Math.round(pr.progress * 100) + '%'}`}><span style={{ width: `${(pr.progress ?? 0) * 100}%` }} /></div>
-                    <div className="meter-scale"><span>Baseline {+o.baseline}{o.unit}</span><span>{o.actual === null ? 'Not measured yet' : `Actual ${+o.actual}${o.unit}`}</span><span>Target {+o.target}{o.unit}</span></div></div>
+                    <div className="meter-scale"><span>Baseline {withUnit(+o.baseline, o.unit)}</span><span>{o.actual === null ? 'Not measured yet' : `Actual ${withUnit(+o.actual, o.unit)}`}</span><span>Target {withUnit(+o.target, o.unit)}</span></div></div>
                   <p className="xs dim">Measurement period {fmtDate(o.period_start)} → {fmtDate(o.period_end)}</p>
                   {(o.evidence ?? []).length > 0 && <ul className="ticks">{o.evidence.map((e: { label: string; recordedAt: string }) => <li key={e.label + e.recordedAt}>{e.label} · {fmtDate(e.recordedAt)}</li>)}</ul>}
                   {(has(actor, 'consultant') || (has(actor, 'customer') && actor.orgIds.includes(j.org_id))) && <OutcomeForm outcomeId={o.id} />}

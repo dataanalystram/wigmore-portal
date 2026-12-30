@@ -74,7 +74,7 @@ async function complete(page) {
   await page.waitForSelector('[data-testid="recommendation"]', { timeout: 20000 })
   return page.locator('[data-testid="recommendation"]').getAttribute('data-pathway')
 }
-const shot = (page, name, full = false) => page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: full })
+const shot = (page, name, full = false) => page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: full, animations: 'disabled' })
 
 console.log(`E2E against ${BASE}`)
 
@@ -599,7 +599,7 @@ await t('Responsive × reduced motion: every screen at desktop, tablet and mobil
         const r = await s.page.goto(path); expect(r.status() === 200, `${tag} ${name}: HTTP ${r.status()}`); await s.page.waitForLoadState('networkidle')
         expect(await s.page.locator('[data-testid="not-available"], [data-testid="error-state"]').count() === 0, `${tag} ${name}: rendered the real screen`)
         const over = await s.page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
-        const culprits = over > 1 ? await s.page.evaluate(() => [...document.querySelectorAll('body *')].filter((e) => e.getBoundingClientRect().right > window.innerWidth + 1 && ![...e.children].some((c) => c.getBoundingClientRect().right > window.innerWidth + 1)).slice(0, 4).map((e) => `${e.tagName.toLowerCase()}.${String(e.className).split(' ')[0]}[${e.getAttribute('data-testid') ?? ''}] "${e.textContent.trim().slice(0, 30)}"`)) : []
+        const culprits = over > 1 ? await s.page.evaluate(() => [...document.querySelectorAll('body *')].filter((e) => { const r = e.getBoundingClientRect(); return (r.right > window.innerWidth + 1 || r.left + e.scrollWidth > window.innerWidth + 1) && ![...e.children].some((c) => c.getBoundingClientRect().right > window.innerWidth + 1) }).slice(0, 4).map((e) => `${e.tagName.toLowerCase()}.${String(e.className).split(' ')[0]}[${e.getAttribute('data-testid') ?? ''}] "${e.textContent.trim().slice(0, 30)}"`)) : []
         expect(over <= 1, `${tag} ${name}: horizontal overflow ${over}px from ${culprits.join(' | ')}`)
         const clipped = await s.page.evaluate(() => [...document.querySelectorAll('h1, h2, h3, .btn, .status, th, td')].filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflow !== 'visible' && getComputedStyle(e).textOverflow !== 'ellipsis').map((e) => e.textContent.trim().slice(0, 30)).slice(0, 5))
         expect(clipped.length === 0, `${tag} ${name}: clipped text ${clipped.join(' | ')}`)

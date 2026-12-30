@@ -2,7 +2,7 @@ import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { getActor } from '@/auth/actor'
 import { Shell } from '@/components/Shell'
-import { ago, Empty, eventLabel, fmtDate, NextAction, stageLabel, Status } from '@/components/ui'
+import { ago, Empty, eventLabel, fmtDate, NextAction, Status, withUnit } from '@/components/ui'
 import { content, objectives } from '@/portal/config'
 import { overview } from '@/portal/services'
 import { outcomeProgress } from '@/engine/outcomes'
@@ -49,7 +49,7 @@ export default async function Workspace() {
             {o.outcomes.length > 0 && <section aria-labelledby="out-h"><div className="section-title"><h2 id="out-h">Outcomes</h2></div>
               <ul className="list panel">{o.outcomes.map((x) => { const pr = outcomeProgress({ baseline: +x.baseline, target: +x.target, actual: x.actual === null ? null : +x.actual, direction: x.direction, periodEnd: x.period_end }); return (
                 <li key={x.id}><div className="row-between"><strong>{x.metric}</strong><span className="row">{x.is_demo && <span className="fictional">Demo data</span>}<Status s={pr.status} /></span></div>
-                  <p className="small muted" style={{ marginTop: 4 }}>Baseline {+x.baseline}{x.unit} → target {+x.target}{x.unit} · actual {x.actual === null ? 'not measured yet' : `${+x.actual}${x.unit}`}</p></li>) })}</ul></section>}
+                  <p className="small muted" style={{ marginTop: 4 }}>Baseline {withUnit(+x.baseline, x.unit)} → target {withUnit(+x.target, x.unit)} · actual {x.actual === null ? 'not measured yet' : withUnit(+x.actual, x.unit)}</p></li>) })}</ul></section>}
             <section aria-labelledby="act-h"><div className="section-title"><h2 id="act-h">Recent activity</h2></div>
               {o.events.length === 0 ? <p className="small muted">No activity yet.</p> : <ul className="list panel">{o.events.map((e, i) => <li key={i} className="row-between"><span className="small">{e.by ?? 'Someone'} · {eventLabel(e.event)}</span><span className="xs dim mono">{ago(e.at)}</span></li>)}</ul>}
             </section>
@@ -63,7 +63,6 @@ export default async function Workspace() {
                 <dt>Avg discovery time</dt><dd className="num">{o.metrics.avg_discovery_minutes ?? '—'} min</dd><dt>Proposal versions</dt><dd className="num">{o.metrics.proposal_versions}</dd>
                 <dt>Avg time to approval</dt><dd className="num">{o.metrics.avg_minutes_to_approval ?? '—'} min</dd></dl>
               <p className="xs dim" style={{ marginTop: 10 }}>No baseline recorded yet: no improvement is claimed.</p></section>}
-            <p className="xs dim">Stage: {o.journeys[0] ? stageLabel(o.journeys[0].stage) : '—'}</p>
           </aside>
         </div>
       </div>

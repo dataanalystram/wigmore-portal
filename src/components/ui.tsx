@@ -8,6 +8,10 @@ const TONE: Record<string, string> = { draft: '', in_review: 'st-info', changes_
   discover: 'st-info', recommend: 'st-info', validate: 'st-info', approve: 'st-warn', deliver: 'st-ok', met: 'st-ok', on_track: 'st-ok', off_track: 'st-warn', regressed: 'st-risk', not_measured: '', previewed: 'st-info', delivered: 'st-ok', suppressed: '' }
 const LABEL: Record<string, string> = { in_review: 'In review', changes_requested: 'Changes requested', in_progress: 'In progress', on_track: 'On track', off_track: 'Off track', not_measured: 'Not measured' }
 export const Status = ({ s, testId }: { s: string; testId?: string }) => <span className={`status ${TONE[s] ?? ''}`} data-testid={testId}>{LABEL[s] ?? stageLabel(s).replace(/_/g, ' ')}</span>
+/** 7 days, 38%, 120 (unit 'value' is unitless). */
+export const withUnit = (n: number | string, unit?: string | null) => (!unit || unit === 'value' ? `${n}` : unit === '%' ? `${n}%` : `${n} ${unit}`)
+const OWNER: Record<string, string> = { wigmore: 'Wigmore', customer: 'Customer', joint: 'Joint' }
+export const ownerLabel = (s: string) => OWNER[s] ?? s
 export const fmtDate = (d: string | Date | null | undefined) => (d ? new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—')
 export const ago = (d: string | Date) => { const m = Math.round((Date.now() - new Date(d).getTime()) / 60000); return m < 60 ? `${Math.max(m, 1)} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago` }
 const EVENT_LABEL: Record<string, string> = { journey_started: 'Started discovery', answer_saved: 'Saved an answer', discovery_completed: 'Completed discovery', proposal_drafted: 'Drafted a proposal', proposal_submitted: 'Submitted for commercial review', proposal_approved: 'Approved a proposal version', proposal_changes_requested: 'Requested changes', proposal_revised: 'Revised the proposal', proposal_accepted: 'Accepted the proposal', outcome_recorded: 'Recorded outcome evidence', milestone_delayed: 'Marked a milestone delayed', milestone_done: 'Completed a milestone', milestone_in_progress: 'Started a milestone' }
