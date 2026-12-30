@@ -14,7 +14,7 @@ Controls used: radio/checkbox fieldsets, `<details>`, links-as-tabs (`aria-curre
 ## ADR-004 One motion system: CSS transitions + View Transitions API
 Durations from tokens, `prefers-reduced-motion: reduce` sets all to 0 and disables view transitions. No Motion, GSAP or Lenis: no interaction in scope needs physics or scroll-driven timelines.
 
-## ADR-005 zod 3.25.76 for API boundaries
+## ADR-005 (superseded by docs/adr/0001) zod 3.25.76 for API boundaries
 Already in the site's tree (transitive via plugin-mcp) at 3.25.76; pinned exactly as a direct dependency. All `/portal-api/*` bodies are parsed with `.strict()` schemas (mass-assignment protection). Payload field validation covers admin input.
 
 ## ADR-006 Data ownership: Payload config + `portal` schema with RLS
