@@ -1,0 +1,2 @@
+PostgreSQL 17.12 (Debian 17.12-0+deb13u1) on aarch64-unknown-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit
+commit 62558cd; node v22.24.0; run at 2026-12-30T15:34:16Z in the build sandbox (local, not CI: docs/adr/0004)

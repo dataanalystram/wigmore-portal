@@ -1,0 +1,10 @@
+[15:33:40] WARN (payload): No email adapter provided. Email will be written to console. More info at https://payloadcms.com/docs/email/overview.
+[15:33:40] INFO (payload): Reading migration files from /tmp/wp/src/migrations
+[15:33:40] INFO (payload): Migrating: 20261230_133514_init
+[15:33:40] INFO (payload): Migrated:  20261230_133514_init (125ms)
+[15:33:40] INFO (payload): Done.
+applied 001_init.sql
+applied 002_people_in_scope.sql
+applied 003_decisions_and_recipients.sql
+portal-migrate: 3 applied now, 3/3 recorded
+migrate-verified: 1 Payload + 3 portal migrations recorded; portal_app non-privileged; RLS forced on all portal tables

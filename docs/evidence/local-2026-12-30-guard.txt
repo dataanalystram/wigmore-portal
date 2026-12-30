@@ -1,0 +1,40 @@
+TAP version 13
+# Subtest: next.config refuses dev personas with PORTAL_ENV=production
+ok 1 - next.config refuses dev personas with PORTAL_ENV=production
+  ---
+  duration_ms: 40.44779
+  type: 'test'
+  ...
+# Subtest: next.config refuses dev personas with VERCEL_ENV=production
+ok 2 - next.config refuses dev personas with VERCEL_ENV=production
+  ---
+  duration_ms: 36.320258
+  type: 'test'
+  ...
+# Subtest: next.config loads for production without personas, and for local with personas
+ok 3 - next.config loads for production without personas, and for local with personas
+  ---
+  duration_ms: 76.823736
+  type: 'test'
+  ...
+# Subtest: devPersonasEnabled is false unless explicitly enabled and not production
+ok 4 - devPersonasEnabled is false unless explicitly enabled and not production
+  ---
+  duration_ms: 6.03881
+  type: 'test'
+  ...
+# Subtest: session cookie: sealed, tamper-evident, expires
+ok 5 - session cookie: sealed, tamper-evident, expires
+  ---
+  duration_ms: 70.331375
+  type: 'test'
+  ...
+1..5
+# tests 5
+# suites 0
+# pass 5
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 417.212391

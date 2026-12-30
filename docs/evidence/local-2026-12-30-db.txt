@@ -1,0 +1,157 @@
+TAP version 13
+# Subtest: rls: portal_app is not superuser and cannot bypass RLS
+ok 1 - rls: portal_app is not superuser and cannot bypass RLS
+  ---
+  duration_ms: 129.855935
+  type: 'test'
+  ...
+# Subtest: rls: with no scope set, every tenant table returns zero rows
+ok 2 - rls: with no scope set, every tenant table returns zero rows
+  ---
+  duration_ms: 12.143548
+  type: 'test'
+  ...
+# Subtest: rls: a customer sees only their organisation
+ok 3 - rls: a customer sees only their organisation
+  ---
+  duration_ms: 6.549293
+  type: 'test'
+  ...
+# Subtest: rls: raw SELECT of another org by id returns nothing even with a hand-written query
+ok 4 - rls: raw SELECT of another org by id returns nothing even with a hand-written query
+  ---
+  duration_ms: 2.360578
+  type: 'test'
+  ...
+# Subtest: rls: inserting a row for another organisation is rejected (WITH CHECK)
+ok 5 - rls: inserting a row for another organisation is rejected (WITH CHECK)
+  ---
+  duration_ms: 3.597076
+  type: 'test'
+  ...
+# Subtest: rls: append-only tables cannot be updated or deleted by the app role
+ok 6 - rls: append-only tables cannot be updated or deleted by the app role
+  ---
+  duration_ms: 4.52484
+  type: 'test'
+  ...
+# Subtest: rls: the identity resolver returns one principal only, never others
+ok 7 - rls: the identity resolver returns one principal only, never others
+  ---
+  duration_ms: 3.366176
+  type: 'test'
+  ...
+# Subtest: idor: customer requesting another org journey gets not-available and a sanitised audit row
+ok 8 - idor: customer requesting another org journey gets not-available and a sanitised audit row
+  ---
+  duration_ms: 27.042573
+  type: 'test'
+  ...
+# Subtest: idor: saving an answer into another org journey is refused (404)
+ok 9 - idor: saving an answer into another org journey is refused (404)
+  ---
+  duration_ms: 4.898019
+  type: 'test'
+  ...
+# [15:34:02] WARN (payload): No email adapter provided. Email will be written to console. More info at https://payloadcms.com/docs/email/overview.
+# (node:50886) DeprecationWarning: Calling client.query() when the client is already executing a query is deprecated and will be removed in pg@9.0. Use async/await or an external async flow control mechanism instead.
+# (Use `node --trace-deprecation ...` to show where the warning was created)
+# Subtest: partner: sees only the explicitly granted journey, not the rest of the organisation
+ok 10 - partner: sees only the explicitly granted journey, not the rest of the organisation
+  ---
+  duration_ms: 387.34728
+  type: 'test'
+  ...
+# Subtest: consultant: active delegation grants Contoso; expired delegation grants nothing at Tailspin
+ok 11 - consultant: active delegation grants Contoso; expired delegation grants nothing at Tailspin
+  ---
+  duration_ms: 68.633315
+  type: 'test'
+  ...
+# Subtest: roles alone grant nothing: experience admin and approver cannot read unassigned customers
+ok 12 - roles alone grant nothing: experience admin and approver cannot read unassigned customers
+  ---
+  duration_ms: 17.189151
+  type: 'test'
+  ...
+# Subtest: answers: saved with incrementing revisions and an append-only history
+ok 13 - answers: saved with incrementing revisions and an append-only history
+  ---
+  duration_ms: 127.549944
+  type: 'test'
+  ...
+# Subtest: answers: validation failure (out of range) is rejected with 422 and nothing is stored
+ok 14 - answers: validation failure (out of range) is rejected with 422 and nothing is stored
+  ---
+  duration_ms: 52.375657
+  type: 'test'
+  ...
+# Subtest: answers: the Skilljar answer triggers the configured rule and logs rule id + version
+ok 15 - answers: the Skilljar answer triggers the configured rule and logs rule id + version
+  ---
+  duration_ms: 39.896574
+  type: 'test'
+  ...
+# Subtest: transactions: an error after writes rolls back the answer, its revision and its event together
+ok 16 - transactions: an error after writes rolls back the answer, its revision and its event together
+  ---
+  duration_ms: 22.222213
+  type: 'test'
+  ...
+# Subtest: approval: the author cannot approve; a customer cannot approve; unassigned approver cannot see it
+ok 17 - approval: the author cannot approve; a customer cannot approve; unassigned approver cannot see it
+  ---
+  duration_ms: 17.34401
+  type: 'test'
+  ...
+# Subtest: approval: a stale fingerprint is refused (version changed since review)
+ok 18 - approval: a stale fingerprint is refused (version changed since review)
+  ---
+  duration_ms: 13.068217
+  type: 'test'
+  ...
+# Subtest: approval: assigned approver approves the exact version; it becomes immutable
+ok 19 - approval: assigned approver approves the exact version; it becomes immutable
+  ---
+  duration_ms: 105.512098
+  type: 'test'
+  ...
+# Subtest: approval: database triggers refuse self-approval and status forgery even with direct SQL
+ok 20 - approval: database triggers refuse self-approval and status forgery even with direct SQL
+  ---
+  duration_ms: 55.315944
+  type: 'test'
+  ...
+# Subtest: rule versioning: publishing increments ruleVersion; drafts keep the published number
+ok 21 - rule versioning: publishing increments ruleVersion; drafts keep the published number
+  ---
+  duration_ms: 174.625379
+  type: 'test'
+  ...
+# Subtest: engagements: duplicate notifications are prevented by the dedupe key
+ok 22 - engagements: duplicate notifications are prevented by the dedupe key
+  ---
+  duration_ms: 29.051209
+  type: 'test'
+  ...
+# Subtest: engagements: reminder sweep previews email only for an opted-in contact, then suppresses repeats
+ok 23 - engagements: reminder sweep previews email only for an opted-in contact, then suppresses repeats
+  ---
+  duration_ms: 61.439025
+  type: 'test'
+  ...
+# Subtest: workflow: a repeated execution with the same idempotency key does nothing twice
+ok 24 - workflow: a repeated execution with the same idempotency key does nothing twice
+  ---
+  duration_ms: 18.252758
+  type: 'test'
+  ...
+1..24
+# tests 24
+# suites 0
+# pass 24
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 4560.550865
