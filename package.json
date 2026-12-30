@@ -1,0 +1,49 @@
+{
+  "name": "wigmore-portal",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start -p ${PORT:-3000}",
+    "typecheck": "tsc --noEmit",
+    "migrate": "payload migrate",
+    "db:portal": "tsx scripts/portal-migrate.ts",
+    "seed": "tsx src/seed/seed.ts",
+    "generate:importmap": "payload generate:importmap",
+    "test:unit": "tsx scripts/unit-test.ts",
+    "test:db": "tsx scripts/db-test.ts",
+    "test:guard": "tsx scripts/guard-test.ts",
+    "test:e2e": "node scripts/e2e.mjs"
+  },
+  "dependencies": {
+    "@payloadcms/db-postgres": "3.90.2",
+    "@payloadcms/next": "3.90.2",
+    "@payloadcms/ui": "3.90.2",
+    "graphql": "16.14.2",
+    "jose": "6.2.15",
+    "next": "16.4.5",
+    "payload": "3.90.2",
+    "pg": "^8.20.0",
+    "react": "19.2.6",
+    "react-dom": "19.2.6",
+    "server-only": "^0.0.1",
+    "zod": "3.25.76",
+    "tsx": "^4.23.15",
+    "typescript": "5.7.3",
+    "@types/node": "22.19.9",
+    "@types/react": "19.2.14"
+  },
+  "overrides": {
+    "dompurify": "3.4.17",
+    "undici@7": "7.30.1",
+    "happy-dom": "21.0.4"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.0",
+    "@types/pg": "8.15.6",
+    "playwright": "1.56.1"
+  }
+}
