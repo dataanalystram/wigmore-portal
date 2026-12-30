@@ -2,7 +2,7 @@
 
 Ram's checklist, applied twice: once before closing M1 and once before M8.
 
-**Honest status:** both passes were **code and markup reviews**. The screenshot comparison at 3 breakpoints could not be done: the production build is OOM-killed in the shared sandbox, and GitHub Actions is blocked by billing (docs/MILESTONES.md, M8). `scripts/e2e.mjs` captures every screenshot listed below as soon as a build runs.
+**Status:** passes 1–2 were code and markup reviews. Passes 3–4 below were done on real Chromium screenshots from CI (evidence artifact), reviewed one by one; final screenshots are from run 52810235854 and live in `docs/screenshots/`.
 
 References chosen for comparison:
 1. **Linear-style restraint as curated on recent.design and inspora.design.** Comparison points: dense lists, mono meta, one accent.
@@ -36,7 +36,39 @@ References chosen for comparison:
 | Responsive | Breakpoints at 1024 (rail drops under main) and 720 (single column, nav wraps, tables scroll in `.table-wrap`) | Overflow check written, not run |
 | Screenshot comparison against references 1–3 | **Not possible yet** (see top) | Blocked |
 
+## Pass 3 (screenshots from CI runs 52799571288 and 52800889359)
+
+| Screen | Finding (seen in the PNG) | Fix (commit bd8ec39), verified in run 52803874290 |
+|---|---|---|
+| Every page at tablet and mobile | Content touched the screen edges: `.page { padding: X 0 }` zeroed the `.container` gutters | `.page` sets only top and bottom padding |
+| Every page | Typography fell back to DejaVu Sans on the CI machine: heavy, generic headlines | Inter and JetBrains Mono self-hosted at build time with `next/font` (no browser request to Google) |
+| Landing, product entry points | Each objective link carried the card padding (descendant selector), so the three columns looked empty and uneven | `.product-list > li` only |
+| Journey header | A long free-text objective became a three-line 44 px H1 that dominated the page | Long objectives (> 60 chars) use a smaller title capped at 34ch |
+| Discovery runner | Focus moved to the next question and scrolled the progress bar under the sticky header; screenshot caught the step-in animation half faded | `scroll-margin-top` on the question legend; screenshots taken with animations disabled |
+| Delivery, workspace outcomes | "Baseline 7days", raw owner values "wigmore / joint" | `withUnit()` (7 days, 38%), owner labels |
+| Rule console | Rule names wrapped to five lines in a narrow column | Narrow columns hug their content |
+| Workspace rail | Orphan "Stage: Discovery" line repeated the status chips | Removed |
+| Mobile messages, proposal | Long rule keys and the demo-pricing label pushed the page 6–13 px sideways | Section titles and the label wrap; long words break |
+
+## Pass 4 (screenshots from run 52803874290)
+
+| Screen | Finding | Fix (commits 2657f41, 0f98b1b, 89311ff), verified in run 52810235854 |
+|---|---|---|
+| Header at tablet and mobile | Brand flush to the left edge (nav `padding: 8px 0` shorthand), and at tablet the last nav link was clipped: the rule moved the `<ul>`, but the flex item is the `<nav>` | Vertical padding only; `.nav > nav` takes its own row; tighter phone links |
+| Workspace list on phones | Titles wrapped to five lines beside the status chip | Status sits under the title below 720 px |
+| Rule console | Pass-3 column rule pushed the actions column out of view | Only priority, version, status and actions hug content |
+| Tables on phones | Scrollable tables were not keyboard reachable (axe `scrollable-region-focusable`); the sr-only "Actions" header escaped the scroller and widened the page 315 px | Tables are focusable named regions; `.table-wrap` is the containing block |
+
+Result in run 52810235854: axe 0 violations of any impact on 68 page states; no overflow or clipped text on 15 screens × 3 breakpoints.
+
+Still open (not fixed; the two design rounds are used up):
+- Rule console: the rule name column is still narrow at 1440; moving the trigger under the rule name would free it.
+- The scenario select in the simulator truncates its label ("Customer on a retention jour…").
+- Journey tabs scroll sideways on phones with no visual hint that more tabs exist.
+- The recommendation shows an "On track" chip next to the pathway title, which reads as delivery status; it should say what it measures (evidence confidence).
+- The outcome meter clamps at 100 %, so "Actual 89 days" against a 30-day target looks the same as exactly met.
+
 ## Screens the screenshot run will capture (`screenshots/preview/`, 1440px unless noted)
 `01-landing-objective-first`, `02-discovery-runner`, `03-workspace-overview`, `04-app-shell-navigation`, `05-toast-submitted-for-review`, `06-discovery-inline-validation-error`, `07-recommendation`, `08-proposal-in-review`, `09-not-available-cross-org`, `10-delivery-outcomes`, `11-approval-queue`, `12-rule-console-simulation`, and `bp-{desktop,tablet,mobile}-{landing,workspace,journey}`.
 
-**None of these can be captured right now.** Every screen needs a running Next build, and the build is killed for memory in this sandbox.
+All of these, plus `bp-{desktop,tablet,mobile}-*` for 15 screens and `15-error-state-*`, were captured in run 52810235854 (62 PNGs in `docs/screenshots/`).

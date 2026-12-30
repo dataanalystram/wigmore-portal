@@ -1,24 +1,25 @@
 # Milestone reports
 
 Rule (prompt §22, docs/adr/0004): a test counts as passed only if it actually ran.
-- **Local** means the build sandbox (Node 22.24.0, Debian Postgres; the version is recorded in docs/evidence/local-2026-12-30-env.txt).
-- **CI** means GitHub Actions. CI has not run any job yet: the account's Actions billing blocks job start (run 52776194721). **Requires Ram.**
+- **Local** means the build sandbox. The sandbox (~1.8 GB RAM) cannot run `npm ci`, `next build` or e2e; those run only in CI.
+- **CI** means GitHub Actions, workflow `ci.yml`. Final green run: **52810235854** on commit `89311ff` (30 Dec 2026, ~18:10 GMT): `secrets-scan` success, `dependencies` success, `static-analysis` success, `test` success.
 
-Raw outputs are in `docs/evidence/`.
+| Suite | Where | Result |
+|---|---|---|
+| Typecheck (`tsc --noEmit`) | CI 52810235854 / test | pass |
+| Unit (`scripts/unit-test.ts`) | CI 52810235854 / test | **35 pass, 0 fail** (35th: rate-limit key ignores forwarding headers unless `PORTAL_TRUSTED_PROXY=enabled`) |
+| Guard (`scripts/guard-test.ts`) | CI 52810235854 / test | **5 pass, 0 fail** |
+| Migrations verified + seed (run twice; immutability trigger re-enabled) | CI 52810235854 / test | pass |
+| DB/integration as `portal_app` (`scripts/db-test.ts`) | CI 52810235854 / test | **24 pass, 0 fail** |
+| Production-profile build + client bundle scan | CI 52810235854 / test | build ok; **84 files clean** |
+| Production build serves no persona sign-in | CI 52810235854 / test | POST /auth/dev json **404**, form **404**; persona markup on /sign-in **0** |
+| E2E (`scripts/e2e.mjs`) | CI 52810235854 / test | **29 pass, 0 fail**; axe on **68** page states, **0 violations of any impact**; id/test-id crawler on **68** page states, 0 duplicates, 0 missing critical ids |
+| E2E faults, database stopped (`scripts/e2e-faults.mjs`) | CI 52810235854 / test | **3 pass, 0 fail** (desktop, tablet, mobile) |
+| npm audit gate (`scripts/audit-check.mjs`) | CI 52810235854 / dependencies | pass |
+| gitleaks 8.30.1 | CI 52810235854 / secrets-scan | pass |
+| Semgrep 1.183.0 (typescript, nextjs, owasp-top-ten, nodejs, secrets) | CI 52810235854 / static-analysis | pass |
 
-| Suite | Command | Where | Result |
-|---|---|---|---|
-| Typecheck | `npx tsc --noEmit` | local, 30 Dec ~15:31 GMT | 0 errors (after excluding src/migrations, as the site does) |
-| Unit | `npx tsx --test scripts/unit-test.ts` | local | **34 pass, 0 fail** (local-2026-12-30-unit.txt) |
-| Guard | `npx tsx --test scripts/guard-test.ts` | local | **5 pass, 0 fail** (local-2026-12-30-guard.txt) |
-| Migrations | `bash ci/migrate-verified.sh` | local, empty DB | 1 Payload + 3 portal migrations recorded; `portal_app` non-privileged; RLS forced on every portal table (local-2026-12-30-migrate.txt) |
-| Seed | `npx tsx src/seed/seed.ts` | local | completed (local-2026-12-30-seed.txt) |
-| DB/integration as `portal_app` | `npx tsx --test --test-concurrency=1 scripts/db-test.ts` | local | **24 pass, 0 fail** (local-2026-12-30-db.txt) |
-| Production build, bundle scan, persona 404 | CI steps | **not run** | `next build` was killed by the kernel for memory (exit 137) in the shared sandbox, both Turbopack and webpack attempts |
-| E2E (8 scenarios plus negatives), axe, breakpoints, reduced motion, id crawler, screenshots | `node scripts/e2e.mjs` | **not run** | Needs a running build (see above) |
-| npm audit gate, gitleaks, Semgrep | CI jobs | **not run** | Blocked with CI. Locally, the sandbox root disk was at 100 % from other workloads |
-
----
+Screenshots: the `evidence` artifact of run 52810235854 (62 PNGs), committed to `docs/screenshots/`.
 
 ## M0: Understand and design: complete
 **Implemented:**
@@ -130,13 +131,32 @@ Raw outputs are in `docs/evidence/`.
 - Contract tests run against the local adapters only.
 - Neo4j, Axiom and LangGraph adapters are not built (by design).
 
-## M8: Validation: partially complete (blocked)
-**Done:** unit, guard and DB suites (above).
+## M8: Validation: complete in CI (run 52810235854)
 
-**Blocked:**
-- Production build: OOM in the shared sandbox, whose root filesystem is RAM-backed and was 87–100 % full from other workloads.
-- GitHub Actions: billing.
+Path to green (each run cited; counts are the e2e check totals):
+| Run | Commit | E2E | What it showed / what changed |
+|---|---|---|---|
+| 52792966707 | 6a910ca | 18/29 | Starting point |
+| 52799571288 | 9793a63 | 23/29 | axe fixes held (stepper `role="group"`, skeleton `role="status"`, targets now printed); IDOR probe printed the real answers: milestone write by non-consultants **403 for both** the other org's id and a random id, outcome write by prospect/AE/partner/admin **403 for both** (no leak, but not 404) |
+| 52800889359 | 883665c | 27/29 | Server fix: milestone and outcome writes look up under RLS before the role check, so other-org and nonexistent ids both answer 404 with the same body; tablet nav overflow fixed |
+| 52802414043 | ff4de17 | 28/29 | jsonb probe query fixed; mobile proposal overflow fixed |
+| 52803874290 | bd8ec39 | 28/29 | Design pass 1; axe `scrollable-region-focusable` on mobile tables |
+| 52808688918 | 0f98b1b | 28/29 | Focusable table regions; design pass 2; mobile rules overflow 315px (sr-only header escaped the scroller) |
+| **52810235854** | **89311ff** | **29/29** | `.table-wrap` contains its sr-only cells. All jobs green |
 
-**Not run as a result:** E2E, axe, breakpoints, reduced motion, id crawler, header check, bundle scan, screenshots.
+Covered and green in 52810235854:
+- **8 scenarios through approval, each with its persona:** S1 prospect Priya (objective-first entry → no-LMS discovery with inline and server 422 validation → recommendation → proposal → submit) and S1 approver Avery (review → approve exact version → customer accepts → milestones); S2 customer Sam (resume rule → Skilljar optimisation); S3 customer Mara (CS migration) and partner Pat (grant scope); S4 customer Theo (delayed milestone → corrective rule; outcome evidence recorded); S5 Gainsight AE Alex (catalogue; selection pathway); S6 consultant Cora (delegation scope; reminder preview); S7 approver Avery (consultant-authored Contoso draft, stale fingerprint refused, approve); S8 admin Ezra (simulate → publish → edit → roll back; customer sees it).
+- **S1 self-approval rejection** (prospect → 403), the approval chain (S1, S7), and the **full proposal lifecycle** (revise → v2, request changes needs a comment, resubmit, approver approving a version they authored → 403 and not approved).
+- **Responsive:** 15 screens × desktop 1440×900, tablet 834×1112, mobile 390×844 with reduced motion: HTTP 200, real screen, no horizontal overflow, no clipped text, axe clean.
+- **Duplicate-id crawler and axe on every page state visited (68).**
+- **Reduced motion** (`--dur-base` 0s, button transitions 0) and **keyboard only** (Enter on Save moves focus to the next question heading within 3 s; Tab reaches all 4 primary nav links; skip link first with visible focus ring).
+- **IDOR:** 7 outsider personas × milestone, outcome and proposal writes: other-org id and random id both 404 with identical bodies (21 pairs); no outsider write reached the database.
+- **Rate limiting:** with `PORTAL_TRUSTED_PROXY` unset, rotating spoofed `x-real-ip`/`x-forwarded-for` on every request still hit 429 (classify after 29 OK in the shared window, dev sign-in after 25 OK); a signed-in caller keeps their own per-principal bucket.
 
-All of these are scripted (`scripts/e2e.mjs`, `.github/workflows/ci.yml`) and run with one command once either blocker clears.
+UNTESTED (reason):
+- Behind a real trusted proxy (`PORTAL_TRUSTED_PROXY=enabled`): unit-tested only; no proxy in CI.
+- Real Keycloak sign-in: no realm or client exists yet (Requires Mark).
+- HTTP security headers / CSP over the wire: no CI step checks them yet.
+- A manual screen-reader pass (VoiceOver/NVDA): axe and keyboard checks are automated only.
+- Real browsers other than Playwright Chromium (Safari, Firefox, real phones).
+- Email delivery: preview adapter only, by design.

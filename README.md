@@ -31,7 +31,7 @@ Open http://localhost:3000. Use **Sign in → Demo personas**. The persona switc
 | `node scripts/e2e.mjs` | Playwright: 8 scenarios plus negatives, axe, breakpoints, reduced motion, id crawler, screenshots (needs `next start`) |
 | `node scripts/audit-check.mjs` | npm audit gate (same as the site) |
 
-CI (`.github/workflows/ci.yml`) runs all of the above, plus gitleaks, Semgrep, a production-profile build, a bundle scan and a persona-404 check. GitHub Actions is currently blocked on this account by billing (docs/adr/0004).
+CI (`.github/workflows/ci.yml`) runs all of the above, plus gitleaks, Semgrep, a production-profile build, a bundle scan and a persona-404 check. It also runs the e2e suite, axe, breakpoints and screenshots; latest green run: 52810235854 (docs/MILESTONES.md).
 
 ## Docs
 - `docs/M0-CHECKPOINT.md`: design checkpoint, architecture, ERD, access matrix, threat model, deviations from the V3 board.

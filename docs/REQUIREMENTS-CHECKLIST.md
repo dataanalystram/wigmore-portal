@@ -1,13 +1,13 @@
 # Requirements traceability
 
-Updated 30 Dec 2026, 15:45 GMT, at commit HEAD of `main`.
+Updated 30 Dec 2026, ~18:20 GMT, at commit `89311ff` of `main`. CI evidence: run 52810235854, all four jobs green.
 
 Status means:
 - **Done**: evidence exists (a file, or a test that actually ran).
 - **Partial**: built, but part of the evidence is missing.
 - **Not started**: not built.
 
-"Local" means the test ran in the build sandbox. "CI" means GitHub Actions. CI is currently blocked by account billing (docs/adr/0004).
+"Local" means the test ran in the build sandbox. "CI" means GitHub Actions; a row is Done on CI evidence only when the cited run actually executed it.
 
 Evidence files referred to as local-*.txt are in docs/evidence/ (for example local-2026-12-30-unit.txt).
 
@@ -15,8 +15,8 @@ Evidence files referred to as local-*.txt are in docs/evidence/ (for example loc
 |---|---|---|---|---|---|
 | R1.1 | Senior architect, UX and full-stack role; not a generic dashboard, CRM or chatbot | §1 | Done | docs/M0-CHECKPOINT.md §1, §4 | Objective-first journey; no chat |
 | R1.2 | Simplest architecture; no over-engineering or speculative capabilities | §1, §26 | Done | M0 §5; no extra services; docs/DECISIONS.md | One Next.js app with Payload and Postgres |
-| R2.1 | Starts from "What would you like to achieve today?" | §2, §10 | Done | `src/app/(portal)/page.tsx` h1; e2e S1 (written, not run) | |
-| R2.2 | Chain: objective → data → context → recommendation → workflow → roadmap → proposal → implementation → outcome | §2 | Partial | services.ts; unit + DB tests local | Full browser path is scripted in e2e S1 but **not run** (build blocked) |
+| R2.1 | Starts from "What would you like to achieve today?" | §2, §10 | Done | `src/app/(portal)/page.tsx` h1; e2e S1 passed in CI run 52810235854 (job `test`) |  |
+| R2.2 | Chain: objective → data → context → recommendation → workflow → roadmap → proposal → implementation → outcome | §2 | Done | services.ts; unit 35/35, DB 24/24 and e2e S1 (objective → discovery → recommendation → proposal → approval → acceptance → delivery milestones) passed in CI run 52810235854 (job `test`) |  |
 | R2.3 | Axiom not exposed in customer branding | §2, chat | Done | UI copy says "Wigmore portal"; "Axiom" appears only in code and docs | |
 | R3.1 | Objective ↔ data capture ↔ outcome linkage | §3 | Done | Every question has purpose, decision, ontologyField (`src/seed/config-data.ts`); M0 §4.6 | |
 | R3.2 | Trigger-based personalisation | §3, §13 | Done | `src/engine/decision.ts`; unit 34/34 (local-2026-12-30-unit.txt) | |
@@ -29,7 +29,7 @@ Evidence files referred to as local-*.txt are in docs/evidence/ (for example loc
 | R5.1 | Enterprise references researched (SAP, Microsoft, Adobe, Oracle, Dock, Trumpet, Gainsight PX and JO, Pendo) | §5 | Partial | M0 §2.1 with URLs | Trumpet and Oracle not opened this session (stated) |
 | R5.2 | OSS references evaluated with licences | §5 | Done | M0 §2.2 | No code copied |
 | R6.1 | Design gallery research with recorded patterns | §6, chat | Done | M0 §2.3; docs/THIRD-PARTY.md | |
-| R6.2 | Premium, non-template look; no gradients, bento or decorative icons | §6, chat | Partial | portal.css; docs/DESIGN-REVIEW.md (code review) | Screenshot review blocked (see R22.x) |
+| R6.2 | Premium, non-template look; no gradients, bento or decorative icons | §6, chat | Partial | portal.css; docs/DESIGN-REVIEW.md passes 3–4 on CI screenshots (run 52810235854) | Two screenshot design rounds done; open items listed in DESIGN-REVIEW |
 | R7.1 | Same stack and versions | §7, brief | Done | package.json; ADR-001 | |
 | R7.2 | Tailwind aligned with conventions | §7 | Done (deviation) | ADR-002: the site has no Tailwind | |
 | R7.3 | One motion system; GSAP and Lenis only if needed | §7 | Done | ADR-004; CSS plus View Transitions only | |
@@ -50,7 +50,7 @@ Evidence files referred to as local-*.txt are in docs/evidence/ (for example loc
 | R13.1 | 7-step decision pipeline | §13 | Done | decision.ts plus services.runDecision; unit tests | |
 | R13.2 | Example rules (first visit, returning, objective selected, answer saved, incomplete, completed, proposal generated, milestone delayed, outcome verified) | §13 | Done | Seed RULES (12); unit "decide" tests; DB rule log test | |
 | R13.3 | Rule attributes, including frequency and effective dates | §13 | Done | PersonalizationRules collection | |
-| R13.4 | Lifecycle: draft → preview/test → publish → monitor → revise/roll back | §13, board 17 | Partial | Rule console plus rulesAdmin.ts; DB "rule versioning" test (local) | Rollback is exercised only in e2e S8 (not run) |
+| R13.4 | Lifecycle: draft → preview/test → publish → monitor → revise/roll back | §13, board 17 | Done | Rule console + rulesAdmin.ts; DB rule-versioning test; e2e S8 (simulate → publish → edit → roll back) and Rule console disable/enable passed in CI run 52810235854 (job `test`) |  |
 | R13.5 | A rule can never override auth or approvals | §13 | Done | ALLOWED_ACTIONS; `decide(authorized:false)` → null (unit) | |
 | R14.1 | Payload: objectives, question sets, journey templates, rules, content variants, engagement and channel templates | §14 | Partial | 7 collections | Journey templates are a key on the objective plus `pathways`; there is no separate collection (documented) |
 | R14.2 | An admin can add an objective without a frontend rebuild | §14 | Done | All UI renders from Payload configuration | |
@@ -62,35 +62,35 @@ Evidence files referred to as local-*.txt are in docs/evidence/ (for example loc
 | R17.2 | Outcomes: metric, baseline, target, actual, period, evidence, status; demo data flagged | §17 | Done | outcomes table; outcomeProgress unit test; "Demo data" labels | |
 | R18.1 | Typed Axiom interfaces (8) with local implementations | §18 | Done | ports.ts / local.ts; DB idempotency test (local) | Port contract tests are part of the unit and DB suites |
 | R19.1 | Org isolation, server-side auth, resource checks, least privilege | §19 | Done | RLS plus DB tests as portal_app (local 24/24) | |
-| R19.2 | Secure sessions, input validation, parameterised queries, IDOR, mass assignment, CSRF | §19 | Partial | session guard test; validator unit tests; DB IDOR tests | CSRF and body-cap checks are in e2e S2 (not run) |
-| R19.3 | Headers and CSP; rate limits; PII minimisation; redacted logs; audit trail | §19 | Partial | next.config.mjs; rate-limit unit test; logRedact; audit_events DB test | Header check over HTTP not run (build blocked) |
+| R19.2 | Secure sessions, input validation, parameterised queries, IDOR, mass assignment, CSRF | §19 | Done | Guard 5/5, validator units, DB IDOR tests; e2e S2 negative (CSRF Origin, Origin null, 413, 415, 401) and IDOR check (21 other-org vs random-id probes, all 404 with identical bodies) passed in CI run 52810235854 (job `test`) |  |
+| R19.3 | Headers and CSP; rate limits; PII minimisation; redacted logs; audit trail | §19 | Partial | next.config.mjs; rate-limit unit tests incl. trusted-proxy key test; e2e Rate limits (spoofed x-real-ip / x-forwarded-for rotated every request still hit 429) passed in CI run 52810235854 (job `test`); logRedact; audit_events DB test | HTTP security-header check is not in CI yet (UNTESTED) |
 | R19.4 | Uploads handled safely | §19 | Not started | — | No uploads in scope; evidence is structured text (M0 §1) |
-| R19.5 | Keycloak-compatible boundary; dev switcher impossible in production | §19 | Done | keycloak.ts; guard test 5/5 (local); CI step for persona 404 | The HTTP 404 check on a production build has not run (build blocked) |
+| R19.5 | Keycloak-compatible boundary; dev switcher impossible in production | §19 | Done | keycloak.ts; guard 5/5; CI step "Production build serves no persona sign-in": json 404, form 404, persona markup 0, in CI run 52810235854 (job `test`) | Real Keycloak not exercised (no realm) |
 | R19.6 | No claim that production security is complete | §19 | Done | M0 §11, this file | |
 | R20.1 | Planning artefacts (requirements, roles, sitemap, diagrams, decision flow, triggers, mapping, ERD, architecture, access matrix, threat model, milestones, research, ADRs) | §20 | Done | M0 §1–§11; docs/adr/ | |
 | R20.2 | Deviations from the V3 board listed | §20, chat | Done | M0 §10 (D1–D10) | |
-| R21.x | Milestones M0–M8 in order, with a report for each | §21, §28 | Partial | docs/MILESTONES.md | M8 browser validation blocked |
+| R21.x | Milestones M0–M8 in order, with a report for each | §21, §28 | Done | docs/MILESTONES.md (M8 with CI counts) |  |
 | R22.1 | Unit tests (branching, validation, rules, eligibility, ranking, fallback, outcomes, status transitions) | §22 | Done | local-2026-12-30-unit.txt (34 pass, 0 fail) | |
 | R22.2 | DB tests (isolation, permissions, unauthorised access, RLS, persistence, rule versioning, transactions, approvals) | §22 | Done | local-2026-12-30-db.txt (24 pass, 0 fail) as portal_app | |
-| R22.3 | E2E: 10 scenarios | §22, chat | Partial | scripts/e2e.mjs (written) | **Not run**: Next production build OOM-killed in the shared sandbox; Actions blocked |
-| R22.4 | Accessibility (keyboard, labels, focus, SR, contrast, reduced motion, axe) | §22 | Partial | Built in; e2e axe and reduced-motion checks written | Not run |
-| R22.5 | Desktop, tablet and mobile | §22 | Partial | CSS breakpoints 1024/720; e2e overflow checks | Not run |
-| R22.6 | Stable test ids; unique HTML ids | §22, chat | Partial | data-testid on critical controls; e2e crawler | Not run |
-| R22.7 | Dependency audit, secret scan, security tests | §22 | Partial | audit-check.mjs; gitleaks config; guard and DB security tests (local) | npm audit, gitleaks and Semgrep not run yet |
-| R23.1–8 | 8 demo scenarios on one engine | §23 | Partial | Seed plus DB tests cover personas S1–S8 server-side; e2e S1–S8 written | Browser runs blocked |
+| R22.3 | E2E: 10 scenarios | §22, chat | Done | scripts/e2e.mjs: 29/29 checks passed in CI run 52810235854 (job `test`) (S1–S8, S1 and S2 negatives, plus 19 coverage checks); e2e-faults 3/3 |  |
+| R22.4 | Accessibility (keyboard, labels, focus, SR, contrast, reduced motion, axe) | §22 | Done | axe (wcag2a/2aa/21aa) on 68 page states: 0 violations of any impact; Keyboard only, Keyboard skip link, Reduced motion checks passed in CI run 52810235854 (job `test`) | Screen-reader run by a person: UNTESTED |
+| R22.5 | Desktop, tablet and mobile | §22 | Done | Responsive × reduced motion: 15 screens × desktop 1440, tablet 834, mobile 390, no overflow, no clipped text, axe clean, in CI run 52810235854 (job `test`) |  |
+| R22.6 | Stable test ids; unique HTML ids | §22, chat | Done | Duplicate id / data-testid crawler on 68 page states: 0 duplicates, 0 missing critical ids, in CI run 52810235854 (job `test`) |  |
+| R22.7 | Dependency audit, secret scan, security tests | §22 | Done | CI run 52810235854: `dependencies` (audit gate) success, `secrets-scan` (gitleaks) success, `static-analysis` (Semgrep) success; client bundle scan 84 files clean | Five accepted advisories expire 2027-01-31 (ADR 0003) |
+| R23.1–8 | 8 demo scenarios on one engine | §23 | Done | e2e S1–S8 each passed in a browser with its persona in CI run 52810235854 (job `test`) |  |
 | R24.1 | Pilot evidence measured, no invented baselines | §24 | Done | pilotMetrics(); DB test; UI "no improvement claimed" | |
 | R25.1 | README, env example, Docker Compose, migrations, seed, test commands, docs, evidence, limitations | §25 | Partial | .env.example, migrations, seed, docs/evidence | README and docker-compose.yml are next |
 | R25.2 | Private repo; no deploy, spend, live data or public repo | §25 | Done | github.com/dataanalystram/wigmore-portal (private) | |
-| R27 | Definition of done | §27 | Partial | Rows above | Blocked items: browser validation, CI |
+| R27 | Definition of done | §27 | Partial | Rows above | Remaining: real Keycloak, header check, hosting, owners' decisions |
 | R28 | Research → design → build in order; stop only for escalations | §28 | Done | M0 first; escalations listed in HANDOFF | |
 | C1 | Named "Wigmore Portal" | chat | Done | Repo name; UI brand | |
-| C2 | No AI slop: copy, visuals and type | chat | Partial | docs/DESIGN-REVIEW.md | Screenshot pass pending |
+| C2 | No AI slop: copy, visuals and type | chat | Done | docs/DESIGN-REVIEW.md passes 3–4 on CI screenshots |  |
 | C3 | Research-backed ADRs in docs/adr with sources | chat | Done | docs/adr/0001–0004 | |
 | C4 | Pinned versions respected | chat | Done | package.json; ADR 0003 | |
 | C5 | Fictional labels on demo data and prices | chat | Done | `.fictional` labels; priceDraft guard (unit) | |
 | C6 | RLS verified with the non-privileged role | chat | Done | DB test "portal_app is not superuser…" plus 0-row checks (local) | |
 | C7 | No confidential content sent to external services | chat | Done | Research used only public queries; no customer data exists | |
-| C8 | Screenshots at 1440 of key screens | chat | Not started | — | Blocked: production build is killed for memory (see MILESTONES M8) |
+| C8 | Screenshots at 1440 of key screens | chat | Done | docs/screenshots/*.png (62 files from the evidence artifact of run 52810235854) |  |
 | C9 | 21st.dev and gallery adaptations recorded with licence | chat | Done | docs/THIRD-PARTY.md | Patterns only; no code copied |
 | C10 | Confidence and known limits per milestone | chat | Done | docs/MILESTONES.md | |
 | C11 | zod: justify or replace | chat | Done | ADR 0001; zod removed | |
