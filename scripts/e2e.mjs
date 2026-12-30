@@ -612,7 +612,7 @@ const FAMILIES = [
     answers: { current_platform: 'churnzero', destination: 'gainsight', data_objects: ['accounts', 'contacts'], history_years: { kind: 'number', value: 3 }, workflow_complexity: 'simple', integrations: ['hubspot'], migration_readiness: 'ready', success_metric: 'reconciliation_pct', baseline: { kind: 'number', value: 0 }, target: { kind: 'number', value: 99 }, blockers: 'unknown', target_date: { kind: 'date', value: future } } },
   { family: 'retention', objective: 'reduce-churn', pathway: 'retention-health', actual: 93, exceeded: true, steps: ['submit', 'reject', 'new', 'submit', 'withdraw', 'new', 'submit', 'approve'], shot: '17-proposal-declined',
     answers: { churn_rate: { kind: 'number', value: 12 }, segments: ['smb'], visibility: 'none', adoption_signals: ['usage'], evidence_readiness: 'ready', improvement: ['alerts'], success_metric: 'grr_pct', baseline: { kind: 'number', value: 85 }, target: { kind: 'number', value: 90 }, blockers: 'unknown', target_date: { kind: 'date', value: future } } },
-  { family: 'general', objective: 'reduce-cost', pathway: 'general-consultant', actual: 12, steps: ['withdraw', 'new', 'submit', 'changes', 'submit', 'approve'],
+  { family: 'general', objective: 'reduce-cost', pathway: 'general-consultant', actual: 12, steps: ['withdraw', 'new', 'submit', 'changes', 'revise', 'submit', 'approve'],
     answers: { goal_type: 'cost', systems: ['crm', 'cs'], success_metric: 'hours_saved', baseline: { kind: 'number', value: 10 }, target: { kind: 'number', value: 20 }, blockers: 'unknown', target_date: { kind: 'date', value: future } } },
 ]
 const workflowEvidence = []
@@ -669,6 +669,7 @@ for (const F of FAMILIES) {
         await tabProposal(); await s.page.waitForSelector('[data-testid="review-outcome"]')
         expect((await db.query('SELECT count(*)::int n FROM portal.engagements WHERE journey_id = $1 AND template_key = $2', [id, step === 'reject' ? 'proposal-declined' : 'proposal-changes-requested'])).rows[0].n >= 1, 'author told why (portal message)')
         if (F.shot) await shot(s.page, F.shot, true)
+        if (step === 'changes') await refuses(s.ctx, { action: 'submit' }, pid, 409) // a returned version is revised before it goes back
         if (step === 'reject') {
           await refuses(s.ctx, { action: 'submit' }, pid, 409); await refuses(s.ctx, { action: 'accept' }, pid, 409); await refuses(s.ctx, { action: 'revise', assumptions: ['x'] }, pid, 409)
           const forged = await db.query(`UPDATE portal.proposals SET status = 'draft' WHERE id = $1`, [pid]).then(() => 'updated', (e) => e.message)

@@ -175,7 +175,7 @@ test('commercial: unauthorised and invalid transitions refused', () => {
 test('commercial: every state × action pair matches the documented state machine (docs/WORKFLOW.md §4)', () => {
   const S: ProposalStatus[] = ['draft', 'in_review', 'changes_requested', 'approved', 'accepted', 'withdrawn', 'rejected']
   const A: [CommercialAction, 'author' | 'approver' | 'customer'][] = [['submit', 'author'], ['approve', 'approver'], ['request_changes', 'approver'], ['reject', 'approver'], ['revise', 'author'], ['accept', 'customer'], ['withdraw', 'author']]
-  const allowed: Record<string, string> = { 'draft:submit': 'in_review', 'changes_requested:submit': 'in_review', 'in_review:approve': 'approved', 'in_review:request_changes': 'changes_requested', 'in_review:reject': 'rejected',
+  const allowed: Record<string, string> = { 'draft:submit': 'in_review', 'in_review:approve': 'approved', 'in_review:request_changes': 'changes_requested', 'in_review:reject': 'rejected',
     'draft:revise': 'draft', 'changes_requested:revise': 'draft', 'approved:accept': 'accepted', 'draft:withdraw': 'withdrawn', 'in_review:withdraw': 'withdrawn', 'changes_requested:withdraw': 'withdrawn' }
   for (const st of S) for (const [ac, cap] of A) {
     const r = transition(st, ac, [cap]); const want = allowed[`${st}:${ac}`]

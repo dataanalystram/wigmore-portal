@@ -14,7 +14,9 @@ export const NEEDS_COMMENT: CommercialAction[] = ['request_changes', 'reject']
 export type Capability = 'author' | 'approver' | 'customer'
 
 const T: Record<CommercialAction, { from: ProposalStatus[]; to: ProposalStatus; by: Capability[] }> = {
-  submit: { from: ['draft', 'changes_requested'], to: 'in_review', by: ['author'] },
+  // A returned version is revised (new version, status draft) before it can be submitted again: resubmitting the
+  // unchanged content would make the review meaningless, and each approver reviews a version once (approvals UNIQUE).
+  submit: { from: ['draft'], to: 'in_review', by: ['author'] },
   approve: { from: ['in_review'], to: 'approved', by: ['approver'] },
   request_changes: { from: ['in_review'], to: 'changes_requested', by: ['approver'] },
   reject: { from: ['in_review'], to: 'rejected', by: ['approver'] },
