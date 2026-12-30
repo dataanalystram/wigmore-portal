@@ -6,7 +6,7 @@ export const STAGES = ['discover', 'recommend', 'validate', 'approve', 'deliver'
 const STAGE_LABEL: Record<string, string> = { discover: 'Discovery', clarify: 'Clarify', recommend: 'Recommendation', validate: 'Draft proposal', approve: 'Commercial review', deliver: 'Delivery', measure: 'Measure', closed: 'Closed' }
 export const stageLabel = (s: string) => STAGE_LABEL[s] ?? s
 const TONE: Record<string, string> = { draft: '', in_review: 'st-info', changes_requested: 'st-warn', approved: 'st-ok', accepted: 'st-ok', withdrawn: '', planned: '', in_progress: 'st-info', done: 'st-ok', delayed: 'st-risk',
-  discover: 'st-info', recommend: 'st-info', validate: 'st-info', approve: 'st-warn', deliver: 'st-ok', met: 'st-ok', on_track: 'st-ok', off_track: 'st-warn', regressed: 'st-risk', not_measured: '', previewed: 'st-info', delivered: 'st-ok', suppressed: '', rejected: 'st-risk', exceeded: 'st-ok', measure: 'st-ok',
+  discover: 'st-info', recommend: 'st-info', validate: 'st-info', approve: 'st-info', /* same tone as the proposal's in_review */ deliver: 'st-ok', met: 'st-ok', on_track: 'st-ok', off_track: 'st-warn', regressed: 'st-risk', not_measured: '', previewed: 'st-info', delivered: 'st-ok', suppressed: '', rejected: 'st-risk', exceeded: 'st-ok', measure: 'st-ok',
   evidence_confident: 'st-ok', evidence_needs_validation: 'st-warn', evidence_insufficient_evidence: 'st-risk' }
 const LABEL: Record<string, string> = { in_review: 'In commercial review', changes_requested: 'Changes requested', rejected: 'Declined', in_progress: 'In progress', on_track: 'On track', off_track: 'Off track', not_measured: 'Not measured', exceeded: 'Target exceeded',
   // Recommendation chip: says what it measures (how complete the discovery evidence is), not delivery progress.

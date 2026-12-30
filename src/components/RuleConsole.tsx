@@ -60,7 +60,7 @@ export function RuleConsole({ rows }: { rows: Row[] }) {
         </section>
         {result && <section className="panel panel-pad stack-sm" data-testid="sim-result" data-rule={result.rule?.ruleId ?? 'default'} aria-live="polite">
           <p className="eyebrow">Selected</p><h3>{result.action?.label ?? '—'}</h3>
-          <p className="xs mono dim">{result.rule ? `${result.rule.ruleId} v${result.rule.version}` : 'neutral default'} · {result.outcome}</p>
+          <p className="xs mono dim">{result.rule ? `${result.rule.ruleId} ${result.rule.version ? `v${result.rule.version}` : '(unpublished draft)'}` : 'neutral default'} · {result.outcome}</p>
           <ul className="ticks">{result.evaluated.map((e: any) => <li key={e.ruleId} className="xs"><span className="mono">{e.ruleId}</span> · {e.eligible ? 'eligible' : e.reason}</li>)}</ul>
         </section>}
       </aside>

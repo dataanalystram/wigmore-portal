@@ -768,7 +768,8 @@ await t('Design: hero preview fills the right column; toasts sit in the content 
   const samJ = await jid('Contoso Analytics', 'improve-education')
   await sm.page.goto(`/workspace/journeys/${samJ}`); await sm.page.waitForSelector('[data-testid="tabs-wrap"]')
   await sm.page.waitForFunction(() => document.querySelector('[data-testid="tabs-wrap"]')?.getAttribute('data-more-right') === 'true', null, { timeout: 5000 })
-  const fade = await sm.page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="tabs-wrap"]'), '::after').opacity)
+  // The fade eases in over --dur-quick: wait for it to settle instead of reading it mid-transition (run 52830721364).
+  const fade = await sm.page.waitForFunction(() => getComputedStyle(document.querySelector('[data-testid="tabs-wrap"]'), '::after').opacity === '1', null, { timeout: 3000 }).then(() => '1', () => sm.page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="tabs-wrap"]'), '::after').opacity))
   expect(fade === '1', `right-edge fade visible while more tabs are off-screen (opacity ${fade})`)
   await shot(sm.page, '20-journey-tabs-mobile-hint')
   await sm.page.evaluate(() => { const n = document.querySelector('[data-testid="tabs-wrap"] .tabs'); n.scrollLeft = n.scrollWidth })
