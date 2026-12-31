@@ -48,7 +48,11 @@ function watch(page) {
   // submit, not the app's handler (run 52890430573 webkit). A person sees the page before using it. Portal pages only.
   for (const m of ['goto', 'reload']) {
     const orig = page[m].bind(page)
-    page[m] = async (...a) => { const r = await orig(...a); const path = new URL(page.url()).pathname
+    // Before leaving, let an in-flight client refresh finish (an ActionButton's router.refresh() after its toast): a goto
+    // that aborts it makes Next fall back to a hard navigation that interrupts the goto (run 52892506323, S6 in Firefox
+    // and WebKit: NS_BINDING_ABORTED / "interrupted by another navigation to /internal").
+    page[m] = async (...a) => { if (page.url() !== 'about:blank') await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {})
+      const r = await orig(...a); const path = new URL(page.url()).pathname
       if (r && r.status() < 400 && !path.startsWith('/admin') && !path.startsWith('/api') && !path.startsWith('/portal-api')) await page.waitForSelector('html[data-hydrated]', { state: 'attached', timeout: 15000 }).catch(() => {})
       return r }
   }
