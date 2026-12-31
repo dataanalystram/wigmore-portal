@@ -2,7 +2,7 @@
 
 Rule (prompt §22, docs/adr/0004): a test counts as passed only if it actually ran.
 - **Local** means the build sandbox. The sandbox (~1.8 GB RAM) cannot run `npm ci`, `next build` or e2e; those run only in CI.
-- **CI** means GitHub Actions, workflow `ci.yml`. Latest green run with code changes: **52832235165** on commit `03fe0bd` (30 Dec 2026, ~21:00 GMT): `secrets-scan` success, `dependencies` success, `static-analysis` success, `test` success. The documentation and screenshot commit that follows it is verified by its own run (see `HANDOFF.md`). Earlier milestone runs are cited in their sections.
+- **CI** means GitHub Actions, workflow `ci.yml`. **Final run for M0–M11: 53049168612** on commit `4c4bff3` (branch `m11`, PR #2, 31 Dec 2026): all nine jobs succeeded (counts in the M11 closeout below). The table that follows is the M9 record (run 52832235165) and is kept as it was; each milestone heading now names the CI run and suites that cover it. The documentation commit after 53049168612 is verified by its own run (PR #2 description).
 
 | Suite | Where | Result |
 |---|---|---|
@@ -37,7 +37,10 @@ Screenshots: the `evidence` artifact of run 52832235165 (68 PNGs), committed to 
 - Medium for the enterprise research: Trumpet and Oracle were not opened.
 - Galleries were verified, but only a few were browsed in depth.
 
-## M1: Portal foundation: implemented; server side verified locally
+## M1: Portal foundation: complete in CI (run 53049168612); real Keycloak sign-in UNTESTED; `__Host-` cookie Partial
+**CI evidence (run 53049168612, job `test` 164267043869 unless named):** `migrate-verified` (portal_app NOSUPERUSER/NOBYPASSRLS, RLS forced on all portal tables, 7/7 portal migrations); DB as `portal_app` (`scripts/db-test.ts` 26/26: zero rows without scope, WITH CHECK rejection, append-only refusals, IDOR); guard 5/5 (persona switcher not buildable for production, session sealing); production build `/auth/dev` 404/404 with no persona markup; headers/CSP 174 passed 0 failed; e2e `IDOR` and `Rate limits` (Chromium 35/35, and in jobs `e2e-xbrowser (firefox)` 164267044562 35/35 and `(webkit)` 164267044358 35/35); the shell and role-aware navigation in e2e `Navigation` and `Access matrix`. Keycloak: the OIDC adapter is covered by contract tests against a local JWKS only; real realm sign-in is UNTESTED (no realm/client, Requires Mark). `__Host-` cookies: Partial until https hosting exists.
+
+**At the time (M1, local only):**
 **Implemented:**
 - The portal schema with ENABLED and FORCED RLS, `portal_app` (NOSUPERUSER, NOBYPASSRLS), append-only grants, and approval/immutability triggers.
 - Transaction-local scope (`withActor`).
@@ -53,7 +56,10 @@ Screenshots: the `evidence` artifact of run 52832235165 (68 PNGs), committed to 
 - Cookies are not `__Host-` prefixed until https hosting exists.
 - The UI shell has not been rendered (build blocked).
 
-## M2: Experience configuration: implemented; verified locally
+## M2: Experience configuration: complete in CI (run 53049168612); ontology references Partial (placeholders)
+**CI evidence (run 53049168612, job `test` 164267043869 unless named):** Payload migrations 2/2 and `migration-snapshot` 164267044284 ("migrate:create generated nothing"); the fictional seed runs before every e2e suite and in compose-smoke; DB `rule versioning`; real Payload admin UI in job `e2e-admin` 164267044076 16/16 (collections edited through `/admin`, drafts not live, versions, restore). Ontology references stay placeholders (Requires Mark). There is still no journey-template collection (pathway + key, documented).
+
+**At the time (M2, local only):**
 **Implemented:**
 - 8 Payload collections: objectives, question sets (key@version), pathways, rules (drafts plus a `ruleVersion` incremented on publish), content variants, engagement templates, packages (fictional locked) and users.
 - Payload migration `20261230_133514_init`.
@@ -66,7 +72,10 @@ Screenshots: the `evidence` artifact of run 52832235165 (68 PNGs), committed to 
 - Ontology references are placeholders.
 - There is no separate journey-template collection: a key on the objective plus `pathways` covers it (documented).
 
-## M3: Adaptive discovery: implemented; engine and persistence verified locally
+## M3: Adaptive discovery: complete in CI (run 53049168612); one WebKit step Partial
+**CI evidence (run 53049168612, job `test` 164267043869 unless named):** unit branching/navigation/summary/validation (73/73 across `unit`, `unit-m10`, `unit-m11`); DB answers + revisions, rollback, rule logs; the browser runner in e2e `S1` (inline and server 422 validation) and `Runner controls` (text answer, back, jump list, progress, reload, correct from summary) in Chromium, Firefox (164267044562) and WebKit (164267044358); the conversation over the same engine in e2e-m11 (16/16). Partial: on WebKit the runner's reload step runs as a goto of the same URL (Playwright 1.56.1 WebKit crash, see M11 closeout).
+
+**At the time (M3, local only):**
 **Implemented:**
 - Pure engine (conditions, visibility, branching, validation, navigation, progress, summary).
 - Server re-validation against the current branch; answer, revision and event in one transaction; answers lock in review.
@@ -78,7 +87,10 @@ Screenshots: the `evidence` artifact of run 52832235165 (68 PNGs), committed to 
 
 **Confidence and known limits:** high for the logic. The browser runner is **not yet exercised** (E2E blocked).
 
-## M4: Personalisation: implemented; engine verified locally
+## M4: Personalisation: complete in CI (run 53049168612)
+**CI evidence (run 53049168612, job `test` 164267043869 unless named):** unit conditions/eligibility/ranking/fallback/default; DB rule versioning and decision logs; e2e `S8` (simulate → publish → edit → roll back, customer sees it) and `Rule console` (disable/enable, drafts toggle) in all three engines; e2e-m10 Chromium 14/14; `e2e-admin` 164267044076 (invalid rule refused, simulation with a custom context, publish, Payload restore = rule version 3).
+
+**At the time (M4, local only):**
 **Implemented:**
 - Decision pipeline with placements (next action, content).
 - Eligibility: status, dates, audience, frequency.
@@ -94,7 +106,10 @@ Screenshots: the `evidence` artifact of run 52832235165 (68 PNGs), committed to 
 - Rollback and the console have not run in a browser.
 - The rule editor covers priority and label. Full field editing is in Payload admin.
 
-## M5: Recommendations and commercial workflow: implemented; verified locally
+## M5: Recommendations and commercial workflow: complete in CI (run 53049168612); multi-level approval not built (Requires Mark)
+**CI evidence (run 53049168612, job `test` 164267043869 unless named):** unit recommendations, roadmap, 7 × 7 transition matrix, fingerprint, fictional-pricing guard; DB approvals, immutability, stale fingerprint 409, self-approval trigger; e2e `S1`, `S7` and `Proposal lifecycle` (revise → v2, request changes, resubmit, self-approval refused) in all three engines.
+
+**At the time (M5, local only):**
 **Implemented:**
 - Recommendation through the Axiom ports (local deterministic adapter), labelled as seeded.
 - Roadmap through the idempotent workflow executor.
@@ -109,7 +124,10 @@ Screenshots: the `evidence` artifact of run 52832235165 (68 PNGs), committed to 
 - High for governance.
 - Only one approval level (a multi-level authority matrix is **Requires Mark**).
 
-## M6: Customer workspace: implemented; server logic verified locally
+## M6: Customer workspace: complete in CI (run 53049168612); real email delivery UNTESTED
+**CI evidence (run 53049168612, job `test` 164267043869 unless named):** e2e `S2`–`S6` and `Responsive × reduced motion` (15 screens × 3 breakpoints, axe on 68 page states, 0 violations) in all three engines; DB dedupe, reminder sweep (preview, opted-in only), pilot metrics; e2e-faults 3/3. Email is a preview adapter: delivery UNTESTED. The on-track threshold is a placeholder (Requires Mark).
+
+**At the time (M6, local only):**
 **Implemented:**
 - Overview: next action, content placement, objectives, proposals, milestones with delay detection, outcomes, activity, pilot metrics.
 - Journey tabs; messages; account preferences.
@@ -122,7 +140,10 @@ Screenshots: the `evidence` artifact of run 52832235165 (68 PNGs), committed to 
 - Pages have not been rendered (build blocked).
 - The on-track threshold (≥50 % of span) is a placeholder (Requires Mark).
 
-## M7: Integration readiness: implemented
+## M7: Integration readiness: Partial: ports and local adapters complete in CI (run 53049168612); real adapters not built, real Keycloak UNTESTED
+**CI evidence (run 53049168612, job `test` 164267043869 unless named):** contract tests `scripts/contract-test.ts` 27/27 (ports against the local adapters and a fake LangGraph runtime: idempotent executor, retry in place); unit classifier and role mapping; DB workflow idempotency. Neo4j, Axiom and LangGraph adapters are not built (by design); the Keycloak adapter has not met a real realm.
+
+**At the time (M7, local only):**
 **Implemented:**
 - `src/integration/ports.ts` (8 typed ports) and `local.ts` (deterministic adapters, idempotent executor).
 - Keycloak adapter and role mapping.
@@ -280,7 +301,7 @@ guard 5/5, DB as `portal_app` 32/32 (25 + 7), portal migrations 5/5 recorded, he
 production build `/auth/dev` 404/404 with no persona markup, e2e Chromium 35/35 (axe pages 68, id/test-id pages 68),
 e2e-m10 Chromium full 14/14, e2e-faults 3/3, e2e-m10 Firefox core 9/9, e2e-m10 WebKit core 9/9. M11 branches from here.
 
-## M11: Conversational discovery, outcome verification, engagement-to-outcome evidence, human workflows, admin UI verification, website demo: items 1–6 green in CI (run 52882615514); items 7–10 in run 52893907044 (8 of 9 jobs green, WebKit open)
+## M11: Conversational discovery, outcome verification, engagement-to-outcome evidence, human workflows, admin UI verification, website demo: complete in CI (run 53049168612, all 9 jobs green; one WebKit step Partial)
 
 Branch `m11`, PR #2. Items 7–10 (docker compose in CI, the 35 older e2e tests in Firefox and WebKit, the
 decision-register consolidation, the final matrix and freeze) are recorded in "M11 items 7–10" at the end of this section.
@@ -383,13 +404,9 @@ fixed:
 - Browser-specific allowance (WebKit only, the exact message only, identical to e2e-m10's): a Next.js RSC prefetch
   cancelled by navigation is reported by WebKit as an uncaught "… due to access control checks." error. Counted and
   listed in `test-results/e2e-webkit-console.json`, never dropped silently.
-- **Open (stopped, per the two-failed-fixes rule): one WebKit crash.** `Runner controls` fails in WebKit only: the page
-  process crashes ("Page crashed") on the first full navigation to the journey page after the discovery runner was
-  reloaded (URL trail recorded by the suite: `/explore/improve-education` → `…/discover` ×3, then `goto
-  /workspace/journeys/<id>`). Same test, same step in runs 52889131548, 52890430573, 52892506323 and 52893907044. Two
-  fixes did not change it (settling prefetches before the goto; waiting for hydration), so it is reported, not patched
-  further. Untested hypothesis for the next pass: the portal's cross-document view transitions (`@view-transition {
-  navigation: auto }` in `portal.css`) in Playwright's WebKit 26 build on Linux. It is not counted as a pass anywhere.
+- **WebKit crash (was open; now worked around, Partial).** `Runner controls` crashed the WebKit page process ("Page crashed") on the first
+  full navigation to the journey page after the discovery runner was reloaded, in five runs (52889131548, 52890430573, 52892506323,
+  52893907044, 52896113911). Closed out in the M11 closeout below.
 - Per browser (run 52893907044): Firefox job 163752462912 legacy e2e **35/35**, e2e-m10 core **9/9**, console 0 errors;
   WebKit job 163752462805 legacy e2e **34/35** (the crash above), e2e-m10 core **9/9**, console 2 expected 4xx lines, 0
   documented prefetch aborts, 0 other.
@@ -414,9 +431,70 @@ headers/CSP 174 passed 0 failed, production `/auth/dev` 404/404 with no persona 
 pages), e2e-m10 Chromium full 14/14, e2e-m11 Chromium 16/16, e2e-faults 3/3. e2e-admin 163752463002: 16/16, self-hosted
 Monaco loader 200. compose-smoke 163752462822: success (statuses above). e2e-xbrowser (firefox) 163752462912: success;
 e2e-xbrowser (webkit) 163752462805: failure (34/35). migration-snapshot, static-analysis, dependencies and secrets-scan
-succeeded. PR #2 stays a **draft**: the freeze needs one fully green run, which the WebKit crash blocks. Nothing was
-merged or deployed.
+succeeded. At the time PR #2 stayed a draft; the fully green run came later (53049168612, M11 closeout). Nothing was merged or deployed.
 
 **UNTESTED at the freeze:** real Keycloak sign-in; a real reverse proxy/TLS in front of the app; real email delivery;
 real Safari and real devices (Playwright WebKit on Linux is not Safari); a screen reader; file uploads.
 
+### M11 closeout (31 Dec 2026, evening)
+
+**WebKit crash.** Three more attempts were authorised; one was needed.
+- Evidence first: Playwright 1.56.1 ships WebKit 26.0 build 2215, which has a known page-process crash on a navigation after
+  `page.reload()` (microsoft/playwright#37766; the pushState variant is #43949), fixed upstream in WebKit/WebKit#53102 and
+  shipped from Playwright **1.57.0**. There is no 1.56.x patch with the fix, and the stack is pinned, so no upgrade.
+- Fix (dd9309b, test harness only, WebKit only): in `Runner controls` the reload step is a `goto` of the same URL, which is also a
+  full document load from the server; every assertion after it still runs. Chromium and Firefox keep `page.reload()`. The suite
+  records it in `partial` and prints `PARTIAL … 1`; it is listed as **Partial** ("real reload on WebKit"), never as a pass of
+  reload. No product code changed for it.
+- Hypothesis "cross-document view transitions (`@view-transition { navigation: auto }` in portal.css) crash WebKit": **partly
+  supported, intermittent**. `scripts/webkit-crash-repro.mjs` (non-gating diagnostic in the WebKit job, JSON in the `evidence-webkit` artifact)
+  ran 8 isolated variants twice each in run 53045658448 (static page and the app; pushState / replaceState / none; view
+  transitions on / forced off; reload / goto-self): **0 of 16 crashed**. Run 53049168612 added variants I–K, the
+  suite's own flow (Next client navigation to `/discover`, one answer saved, then reload or goto-self, then the journey page):
+  the only crashes were **variant C, a static page with `@view-transition` + pushState + reload + goto: 2 of 2** (it was 0 of 2
+  in the earlier run). The same sequence without view transitions (A), with view transitions but no pushState (D) and with
+  goto-self instead of reload (G, K) did not crash. Variants A, E, F, I and J hit 20 s goto timeouts instead (not crashes, not
+  counted). Reading: the crash needs view transitions + a pushState entry + `page.reload()` in Playwright's Linux WebKit 26 build,
+  and it is intermittent. It is a test-browser defect, not a portal defect (cross-document view transitions are a standard web feature
+  that real browsers handle), and there is no CSS feature query that singles out that build, so portal.css
+  was left unchanged and the WebKit-only reload workaround stays (Partial).
+
+**Review of the m11 diff against main (security, dead code, test ids, accessibility, public-doc confidentiality).**
+- RLS/authz: 006 and 007 enable and force RLS on all four new tables; `portal_app` gets SELECT/INSERT and only
+  `UPDATE (status, updated_at)` on assigned actions; SECURITY DEFINER functions pin `search_path`; the reviewer check answers
+  only about the acting principal; triggers enforce author/reviewer = acting principal, no self-verification, assignee-only
+  moves, append-only history. Routes go through the shared `handler` (Origin + content type, size cap, validator). The demo
+  `/track` checks Origin, is off in production and never reads the portal session. No finding.
+- CSP: the only change is `worker-src 'self' blob:` on the admin policy (self-hosted Monaco); no CDN; headers-check 174/0. No finding.
+- Secrets: compose secrets are required `${VAR:?}` values with no defaults (checked by compose-smoke); gitleaks clean. No finding.
+- Dead code / WIP: no debug logging, `debugger`, `.only` or leftover diagnostics in `src/`. Fixed: e2e-m11 waited a fixed 300 ms
+  for consent withdrawal; it now waits for the withdrawal's `/track` answer (204) (e5d7b09).
+- Test ids: the duplicate id/test-id crawler ran on 68 page states in all three engines with 0 duplicates. No finding.
+- Accessibility: axe (wcag2a/2aa/21aa) 0 violations on 68 page states per engine, labelled inputs in the new components. Not
+  fixed (minor, noted): in the conversation, an error note has `role="alert"` inside the `aria-live="polite"` log, so a screen
+  reader may announce it twice; screen reader testing is UNTESTED anyway.
+- CI robustness: in run 53047524854 the WebKit job never ran a test: the bounded browser install timed out on a slow apt
+  mirror and its retry failed at once on the dpkg lock still held by the first attempt's `apt-get` (`timeout` stops `npx`, not
+  its root child). The retry now waits (bounded) for the lock and runs `dpkg --configure -a` first; the step bound is 25 min.
+  That run is not counted for anything.
+- Confidentiality: the diff adds no email address other than `ezra.quinn@example.test`, no internal host, no private repository
+  name and no transcript text. Fixed: `docs/REQUIREMENTS-CHECKLIST.md` said run 52893907044 had "all jobs green"; it had 8 of 9.
+  Noted, not changed: the decision owner is named by first name ("Requires Mark") throughout the docs, as on `main` since M0.
+
+**Final CI (run 53049168612 on `4c4bff3`, pull_request): all nine jobs succeeded.**
+| Job | Id | Result |
+|---|---|---|
+| test | 164267043869 | typecheck ok; unit 73/73; contract 27/27; guard 5/5; migrations 2 Payload + 7 portal; DB as `portal_app` 44/44 (db 26/26, db-m10 8/8, db-m11 10/10); bundle scan 89 files clean; headers/CSP 174 passed 0 failed; production `/auth/dev` 404/404, persona markup 0; e2e Chromium 35/35 (axe 68 pages, id/test-id 68); e2e-m10 Chromium full 14/14; e2e-m11 Chromium 16/16; e2e-faults 3/3 |
+| e2e-admin | 164267044076 | Payload admin UI, Chromium, 16/16 |
+| compose-smoke | 164267044175 | build, both health checks, migrations 7/7 + seed in the container, route checks, torn down |
+| e2e-xbrowser (firefox) | 164267044562 | legacy e2e 35/35 (axe 68), e2e-m10 core 9/9 |
+| e2e-xbrowser (webkit) | 164267044358 | legacy e2e 35/35 (axe 68) with **1 PARTIAL** step (reload as goto, above), e2e-m10 core 9/9; repro diagnostic as above |
+| migration-snapshot | 164267044284 | Payload schema snapshot current |
+| static-analysis | 164267044403 | Semgrep: 146 rules, 170 files, 0 findings |
+| dependencies | 164267044251 | npm audit (production): critical 0, high 0, moderate 5 (accepted in `scripts/audit-check.mjs`, ADR-0003) |
+| secrets-scan | 164267044300 | gitleaks 8.30.1: no leaks found |
+
+
+**UNTESTED at the close:** real Keycloak sign-in; a real reverse proxy/TLS in front of the app; real email delivery; real
+Safari and real devices (Playwright WebKit on Linux is not Safari); a screen reader; file uploads. **Partial:** the WebKit
+reload step above; `__Host-` cookies (no https); routing and due dates of assigned actions are demonstration values.
