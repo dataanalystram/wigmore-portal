@@ -186,3 +186,20 @@ test('evidence chain: report counts decisions for the engagement funnel and dist
   assert.equal(r.journeysVerified, 1, 'a verified outcome on a journey never shown an engagement is not counted (j3)')
   assert.deepEqual(chainReport([]), { eligible: 0, shown: 0, impressions: 0, interacted: 0, dismissed: 0, completed: 0, journeysShown: 0, journeysProgressed: 0, journeysMeasured: 0, journeysVerified: 0 })
 })
+
+// ---------- item 6: local website personalisation demo (anonymous, consent-gated)
+import { CONTENT } from '../src/seed/config-data'
+import { DEMO_TOPICS, FALLBACK_VARIANT, forget, pickVariant, recent, remember } from '../src/lib/demoWebsite'
+test('website demo: approved variant only with consent and a known topic; generic fallback otherwise; memory is per anonymous id and forgettable', () => {
+  assert.deepEqual(pickVariant(false, ['objective_migrate-platform']).variant, FALLBACK_VARIANT, 'no consent: behaviour ignored')
+  assert.equal(pickVariant(true, []).variant, FALLBACK_VARIANT, 'consent but nothing seen')
+  assert.equal(pickVariant(true, ['unknown_asset', 'objective_migrate-platform']).variant, 'case-migration')
+  for (const t of [...DEMO_TOPICS.map((x) => x.variant), FALLBACK_VARIANT]) assert.ok(CONTENT.some((c) => c.key === t), `variant ${t} is seeded content`)
+  const a = '00000000-0000-4000-8000-00000000000a', b = '00000000-0000-4000-8000-00000000000b', now = Date.now()
+  remember(a, 'objective_improve-onboarding', now); remember(a, 'objective_migrate-platform', now + 1)
+  assert.deepEqual(recent(a, now + 2), ['objective_migrate-platform', 'objective_improve-onboarding'], 'newest first')
+  assert.deepEqual(recent(b, now + 2), [], 'another anonymous id sees nothing')
+  assert.deepEqual(recent(a, now + 31 * 60 * 1000), [], 'forgotten after 30 minutes')
+  forget(a); assert.deepEqual(recent(a, now + 2), [], 'withdrawal forgets the id')
+  assert.deepEqual(recent(undefined), [])
+})

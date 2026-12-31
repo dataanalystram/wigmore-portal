@@ -10,8 +10,10 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 
 const require = createRequire(import.meta.url)
-let src
-try { src = path.join(path.dirname(require.resolve('monaco-editor/package.json')), 'min', 'vs') } catch { src = null }
+// monaco-editor's package "exports" hide package.json, so look for the installed package directory itself.
+const candidates = [path.resolve('node_modules', 'monaco-editor')]
+try { const entry = require.resolve('monaco-editor'); candidates.push(entry.slice(0, entry.lastIndexOf(`${path.sep}monaco-editor${path.sep}`) + `${path.sep}monaco-editor`.length)) } catch { /* not resolvable as a module */ }
+const src = candidates.map((d) => path.join(d, 'min', 'vs')).find((d) => existsSync(path.join(d, 'loader.js'))) ?? null
 if (!src || !existsSync(path.join(src, 'loader.js'))) {
   console.error('vendor-monaco: monaco-editor/min/vs not found; the Payload admin JSON editors would not load')
   process.exit(1)

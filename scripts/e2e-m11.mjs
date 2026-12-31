@@ -393,6 +393,86 @@ await t('Assigned actions: negative permissions over HTTP: customer and other re
   expect(await p.page.locator('[data-testid="nav-actions"]').count() === 0, 'partner: no Actions entry'); await p.ctx.close()
 })
 
+// ============ item 6: local website personalisation demo (/demo/website)
+const DEMO = '/demo/website', MIGRATION = 'objective_migrate-platform'
+async function demoState(page) {
+  await page.waitForSelector('[data-testid="demo-website"]')
+  return { consent: await page.locator('[data-testid="demo-website"]').getAttribute('data-consent'), variant: await page.locator('[data-testid="demo-variant"]').getAttribute('data-variant'),
+    title: (await page.locator('[data-testid="demo-variant-title"]').textContent())?.trim(), label: (await page.locator('[data-testid="demo-label"]').textContent())?.trim() }
+}
+const aidCookie = async (ctx) => (await ctx.cookies()).find((c) => c.name === 'wig_aid')
+async function demoAnon() {
+  const ctx = await browser.newContext({ baseURL: BASE, viewport: { width: 1440, height: 900 } }); const page = await ctx.newPage()
+  const tracked = []; page.on('request', (r) => { if (new URL(r.url()).pathname === `${DEMO}/track`) tracked.push(r.postData()) })
+  return { ctx, page, tracked }
+}
+
+await t('Website demo, consent absent: labelled as a local demo, generic fallback, a topic click sends nothing and sets no id', async () => {
+  const d = await demoAnon()
+  await d.page.goto(DEMO)
+  let st = await demoState(d.page)
+  expect(st.label === 'Local integration demo — not the public website', `label: ${st.label}`)
+  expect(st.consent === 'absent' && st.variant === 'default-catalogue', `absent: ${JSON.stringify(st)}`)
+  await d.page.click(`[data-testid="demo-topic-${MIGRATION}"]`); await d.page.waitForTimeout(400)
+  await d.page.reload(); st = await demoState(d.page)
+  expect(d.tracked.length === 0, `track called without consent: ${d.tracked.length}`)
+  expect(st.variant === 'default-catalogue' && !(await aidCookie(d.ctx)), `after click: ${JSON.stringify(st)}`)
+  await axe(d.page, 'demo website (no consent)')
+  await shot(d.page, 'demo-website-fallback', true)
+  await d.ctx.close()
+})
+
+await t('Website demo, consent granted: a viewed topic selects its approved variant; /track sets an anonymous httpOnly wig_aid', async () => {
+  const d = await demoAnon()
+  await d.page.goto(DEMO); await d.page.click('[data-testid="demo-consent-accept"]')
+  await d.page.waitForSelector('[data-testid="demo-website"][data-consent="granted"]')
+  await d.page.click(`[data-testid="demo-topic-${MIGRATION}"]`)
+  await d.page.waitForSelector('[data-testid="demo-variant"][data-variant="case-migration"]', { timeout: 15000 })
+  const st = await demoState(d.page), aid = await aidCookie(d.ctx)
+  expect(d.tracked.length === 1 && JSON.parse(d.tracked[0]).assetKey === MIGRATION, `track body: ${d.tracked[0]}`)
+  expect(/keeping five years of health history/i.test(st.title ?? ''), `variant title: ${st.title}`)
+  expect(aid && aid.httpOnly && /^[0-9a-f-]{36}$/.test(aid.value), `wig_aid: ${JSON.stringify(aid)}`)
+  await shot(d.page, 'demo-website-variant', true)
+  // Withdrawal: back to the fallback and the anonymous id is deleted.
+  await d.page.click('[data-testid="demo-consent-reject"]')
+  await d.page.waitForSelector('[data-testid="demo-website"][data-consent="denied"]', { timeout: 15000 })
+  await d.page.waitForTimeout(300); await d.page.reload()
+  const after = await demoState(d.page)
+  expect(after.variant === 'default-catalogue' && !(await aidCookie(d.ctx)), `after withdrawal: ${JSON.stringify(after)}`)
+  await d.ctx.close()
+})
+
+await t('Website demo, consent denied: generic fallback; /track answers 204 and collects nothing even when called directly', async () => {
+  const d = await demoAnon()
+  await d.page.goto(DEMO); await d.page.click('[data-testid="demo-consent-reject"]')
+  await d.page.waitForSelector('[data-testid="demo-website"][data-consent="denied"]')
+  const r = await d.ctx.request.post(`${DEMO}/track`, { headers: { origin: BASE, 'content-type': 'application/json' }, data: { event: 'cta_clicked', assetKey: MIGRATION, path: DEMO } })
+  expect(r.status() === 204 && !(await aidCookie(d.ctx)), `direct track without consent: ${r.status()}`)
+  await d.page.click(`[data-testid="demo-topic-${MIGRATION}"]`); await d.page.waitForTimeout(400); await d.page.reload()
+  const st = await demoState(d.page)
+  expect(st.variant === 'default-catalogue' && st.consent === 'denied', `denied: ${JSON.stringify(st)}`)
+  const bad = await d.ctx.request.post(`${DEMO}/track`, { headers: { origin: 'https://elsewhere.example', 'content-type': 'application/json' }, data: { event: 'cta_clicked', assetKey: MIGRATION } })
+  expect(bad.status() === 403, `cross-origin track: ${bad.status()}`)
+  await d.ctx.close()
+})
+
+await t('Website demo never links anonymous behaviour to a named person: signed in with consent, no portal event is written and no name is shown', async () => {
+  const s = await as('sam')
+  const sam = (await db.query(`SELECT id, display_name FROM portal.principals WHERE subject = 'dev:sam'`)).rows[0]
+  const before = await count(`SELECT count(*)::int n FROM portal.journey_events WHERE actor = $1 AND event LIKE 'web:%'`, [sam.id])
+  await s.page.goto(DEMO); await s.page.click('[data-testid="demo-consent-accept"]')
+  await s.page.waitForSelector('[data-testid="demo-website"][data-consent="granted"]')
+  await s.page.click(`[data-testid="demo-topic-${MIGRATION}"]`)
+  await s.page.waitForSelector('[data-testid="demo-variant"][data-variant="case-migration"]', { timeout: 15000 })
+  const after = await count(`SELECT count(*)::int n FROM portal.journey_events WHERE actor = $1 AND event LIKE 'web:%'`, [sam.id])
+  expect(after === before, `portal events for the signed-in person changed: ${before} -> ${after}`)
+  const text = await s.page.locator('[data-testid="demo-website"]').textContent()
+  expect(!text.includes(sam.display_name) && !text.includes('Contoso'), 'the demo page shows no name or organisation')
+  // Reset consent so later tests start as they did.
+  await s.ctx.clearCookies({ name: 'wig_consent' }).catch(async () => { await s.ctx.clearCookies() })
+  await s.ctx.close()
+})
+
 // ============ console (always last)
 await t('Console: no page logged an error or an uncaught exception (expected 4xx resource lines counted separately)', async () => {
   const bad = consoleLog.filter((c) => !EXPECTED_4XX.test(c.text))
