@@ -226,8 +226,17 @@ await t('Invalid configuration is refused with a visible error: a rule whose act
   await setJson(p, 'action', { type: 'launch_rockets', templateKey: K.template })
   await p.click('#action-save-draft')
   await toast(p, /invalid|error/i)
-  expect(await p.locator('.json-field.error').count() >= 1, 'the action field is marked as an error')
+  await p.waitForTimeout(300)
   await shot(p, 'admin-invalid-rule')
+  const toastText = (await p.locator('.payload-toast-container').textContent()) ?? ''
+  expect(/invalid/i.test(toastText) && /action/i.test(toastText), `visible error toast names the field: "${toastText.slice(0, 160)}"`)
+  // The field itself is flagged: Payload marks the field wrapper with "error" and renders its message in .field-error.
+  const flagged = await p.evaluate(() => {
+    const ed = document.getElementById('field-action')
+    const wrap = ed?.closest('.field-type')
+    return { cls: wrap?.className ?? null, msg: [...document.querySelectorAll('.field-error')].map((e) => e.textContent ?? '').join(' | ') }
+  })
+  expect(/\berror\b/.test(flagged.cls ?? '') || /not an allowed value/.test(flagged.msg), `action field flagged: ${JSON.stringify(flagged)}`)
   expect(/\/create$/.test(new URL(p.url()).pathname), `still on the create form (${p.url()})`)
   const api = await (await p.request.get(`/api/personalization-rules?where[ruleId][equals]=${K.rule}&draft=true&depth=0`)).json()
   expect(Array.isArray(api.docs) && api.docs.length === 0, `no rule saved (REST found ${api.docs?.length})`)
@@ -263,7 +272,8 @@ await t('Rule preview: the portal simulator selects the draft rule only when dra
   const e = await as('ezra')
   expect(await e.page.goto('/internal/rules').then((r) => r.status()) === 200, 'rule console opens')
   expect(await e.page.locator(`[data-testid="rule-${K.rule}"]`).count() === 1, 'the new rule is listed in the console')
-  expect((await e.page.locator(`[data-testid="rule-status-${K.rule}"]`).innerText()).includes('Draft'), 'listed with draft changes')
+  const status = (await e.page.locator(`[data-testid="rule-status-${K.rule}"]`).textContent()) ?? ''
+  expect(/draft changes/i.test(status), `listed with draft changes (${status})`)
   const withDrafts = await simulate(e.page, true)
   expect(withDrafts.rule === K.rule && /unpublished draft/.test(withDrafts.text), `with drafts: ${withDrafts.rule} · ${withDrafts.text.slice(0, 120)}`)
   await e.page.screenshot({ path: `${SHOTS}/rule-simulation.png`, fullPage: true })
