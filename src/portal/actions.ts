@@ -16,7 +16,7 @@ export async function route(t: Tx, a: Actor, r: Route) {
     const ins = await t.query(`INSERT INTO portal.assigned_actions (org_id, journey_id, kind, subject_id, subject_version, assignee, due_date, dedupe_key, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
       ON CONFLICT (dedupe_key) DO NOTHING RETURNING id`, [r.journey.org_id, r.journey.id, r.kind, r.subjectId, r.subjectVersion ?? null, who, dueDate(r.kind, new Date()), `${r.key}:${who}`, a.principalId])
     if (ins.rowCount) {
-      await t.query(`INSERT INTO portal.assigned_action_history (action_id, org_id, journey_id, from_status, to_status, note, by) VALUES ($1,$2,$3,NULL,'open',$4,$5)`, [ins.rows[0].id, r.journey.org_id, r.journey.id, `Routed (demonstration routing): ${ROUTING[r.kind].to}`, a.principalId])
+      await t.query(`INSERT INTO portal.assigned_action_history (action_id, org_id, journey_id, from_status, to_status, note, actor) VALUES ($1,$2,$3,NULL,'open',$4,$5)`, [ins.rows[0].id, r.journey.org_id, r.journey.id, `Routed (demonstration routing): ${ROUTING[r.kind].to}`, a.principalId])
       n++
     }
   }
@@ -50,7 +50,7 @@ export async function listActions(a: Actor) {
              OR EXISTS (SELECT 1 FROM portal.outcomes oc WHERE x.kind = 'outcome_verification' AND oc.id::text = x.subject_id AND oc.status = 'verification_pending' AND oc.current_version = x.subject_version)) AS still_pending
       FROM portal.assigned_actions x JOIN portal.journeys j ON j.id = x.journey_id LEFT JOIN portal.organizations o ON o.id = x.org_id LEFT JOIN portal.people_in_scope p ON p.id = x.assignee
       ORDER BY (x.assignee = $1) DESC, x.due_date, x.created_at LIMIT 200`, [a.principalId])).rows
-    const hist = rows.length ? (await t.query(`SELECT h.action_id, h.from_status, h.to_status, h.note, h.at, p.display_name AS by_name FROM portal.assigned_action_history h LEFT JOIN portal.people_in_scope p ON p.id = h.by WHERE h.action_id = ANY($1::uuid[]) ORDER BY h.at, h.id`, [rows.map((r) => r.id)])).rows : []
+    const hist = rows.length ? (await t.query(`SELECT h.action_id, h.from_status, h.to_status, h.note, h.at, p.display_name AS by_name FROM portal.assigned_action_history h LEFT JOIN portal.people_in_scope p ON p.id = h.actor WHERE h.action_id = ANY($1::uuid[]) ORDER BY h.at, h.id`, [rows.map((r) => r.id)])).rows : []
     return rows.map((r): ActionRow => ({ ...r, stored: r.status, status: derivedStatus(r.kind, r.status, { reviewed: r.reviewed, stillPending: r.still_pending }), mine: r.assignee === a.principalId,
       history: hist.filter((h) => h.action_id === r.id).map((h) => ({ from_status: h.from_status, to_status: h.to_status, note: h.note, by_name: h.by_name, at: new Date(h.at).toISOString() })) }))
   })
@@ -64,7 +64,7 @@ export async function moveAction(a: Actor, id: string, input: { move: ActionMove
     const m = actionMove({ kind: x.kind, status: x.status, isAssignee: x.assignee === a.principalId }, input.move, input.note)
     if (!m.ok) { await repo.audit(t, a, input.move, 'assigned_action', x.id, 'denied', x.org_id); throw new HttpError(m.status, m.error) }
     const note = input.note?.trim().slice(0, 1000) || null
-    await t.query(`INSERT INTO portal.assigned_action_history (action_id, org_id, journey_id, from_status, to_status, note, by) VALUES ($1,$2,$3,$4,$5,$6,$7)`, [x.id, x.org_id, x.journey_id, x.status, m.to, note, a.principalId])
+    await t.query(`INSERT INTO portal.assigned_action_history (action_id, org_id, journey_id, from_status, to_status, note, actor) VALUES ($1,$2,$3,$4,$5,$6,$7)`, [x.id, x.org_id, x.journey_id, x.status, m.to, note, a.principalId])
     await t.query(`UPDATE portal.assigned_actions SET status = $2, updated_at = now() WHERE id = $1`, [x.id, m.to])
     await repo.event(t, a, x.org_id, x.journey_id, `action_${m.to}`, { action: x.id, kind: x.kind })
     // A response or a correction request reaches the customer who owns the journey as a portal message.

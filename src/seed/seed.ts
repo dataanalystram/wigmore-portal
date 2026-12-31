@@ -186,7 +186,7 @@ const assign = async (orgId: string, journeyId: string, kind: string, subject: s
   await asPrincipal(by)
   const id = (await db.query(`INSERT INTO portal.assigned_actions (org_id, journey_id, kind, subject_id, subject_version, assignee, due_date, dedupe_key, created_by, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
     [orgId, journeyId, kind, subject, version, assignee, ymd(due), `seed:${kind}:${subject}:${assignee}`, by, at])).rows[0].id
-  await db.query(`INSERT INTO portal.assigned_action_history (action_id, org_id, journey_id, from_status, to_status, note, by, at) VALUES ($1,$2,$3,NULL,'open','Routed (demonstration routing)',$4,$5)`, [id, orgId, journeyId, by, at])
+  await db.query(`INSERT INTO portal.assigned_action_history (action_id, org_id, journey_id, from_status, to_status, note, actor, at) VALUES ($1,$2,$3,NULL,'open','Routed (demonstration routing)',$4,$5)`, [id, orgId, journeyId, by, at])
 }
 await assign(contoso, jC2, 'commercial_review', prop, 1, avery, cora, 1, days(-2))
 await assign(tailspin, jTheo, 'outcome_verification', grr, 2, avery, theo, 3, days(-2))

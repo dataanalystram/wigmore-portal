@@ -31,7 +31,7 @@ CREATE TABLE portal.assigned_action_history (   -- append-only
   journey_id uuid NOT NULL REFERENCES portal.journeys(id) ON DELETE CASCADE,
   from_status text, to_status text NOT NULL,
   note text CHECK (note IS NULL OR length(note) <= 1000),
-  by uuid NOT NULL REFERENCES portal.principals(id),
+  actor uuid NOT NULL REFERENCES portal.principals(id),
   at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX assigned_action_history_action_idx ON portal.assigned_action_history (action_id, at);
@@ -47,7 +47,7 @@ BEGIN
   IF OLD.kind IN ('commercial_review','outcome_verification') THEN RAISE EXCEPTION 'this action follows its subject; it is not moved by hand' USING ERRCODE = 'P0001'; END IF;
   IF OLD.assignee IS DISTINCT FROM portal.current_principal() THEN RAISE EXCEPTION 'only the assignee can act on this' USING ERRCODE = 'P0001'; END IF;
   IF OLD.status IN ('completed','cancelled') AND NEW.status IS DISTINCT FROM OLD.status THEN RAISE EXCEPTION 'action is closed' USING ERRCODE = 'P0001'; END IF;
-  IF NEW.status IS DISTINCT FROM OLD.status AND NOT EXISTS (SELECT 1 FROM portal.assigned_action_history h WHERE h.action_id = NEW.id AND h.to_status = NEW.status AND h.from_status = OLD.status AND h.by = portal.current_principal() AND h.at = now()) THEN
+  IF NEW.status IS DISTINCT FROM OLD.status AND NOT EXISTS (SELECT 1 FROM portal.assigned_action_history h WHERE h.action_id = NEW.id AND h.to_status = NEW.status AND h.from_status = OLD.status AND h.actor = portal.current_principal() AND h.at = now()) THEN
     RAISE EXCEPTION 'a status change needs its history row' USING ERRCODE = 'P0001';
   END IF;
   RETURN NEW;
@@ -59,8 +59,8 @@ DECLARE x record;
 BEGIN
   SELECT * INTO x FROM portal.assigned_actions WHERE id = NEW.action_id;
   IF NOT FOUND OR x.org_id <> NEW.org_id OR x.journey_id <> NEW.journey_id THEN RAISE EXCEPTION 'history must match its action' USING ERRCODE = 'P0001'; END IF;
-  IF NEW.by IS DISTINCT FROM portal.current_principal() THEN RAISE EXCEPTION 'history is written by the acting principal' USING ERRCODE = 'P0001'; END IF;
-  IF NEW.from_status IS NOT NULL AND x.assignee IS DISTINCT FROM NEW.by THEN RAISE EXCEPTION 'only the assignee records a move' USING ERRCODE = 'P0001'; END IF;
+  IF NEW.actor IS DISTINCT FROM portal.current_principal() THEN RAISE EXCEPTION 'history is written by the acting principal' USING ERRCODE = 'P0001'; END IF;
+  IF NEW.from_status IS NOT NULL AND x.assignee IS DISTINCT FROM NEW.actor THEN RAISE EXCEPTION 'only the assignee records a move' USING ERRCODE = 'P0001'; END IF;
   RETURN NEW;
 END $$;
 CREATE TRIGGER assigned_action_history_check BEFORE INSERT ON portal.assigned_action_history FOR EACH ROW EXECUTE FUNCTION portal.check_assigned_action_history();
@@ -73,7 +73,7 @@ CREATE POLICY tenant_insert ON portal.assigned_actions FOR INSERT WITH CHECK (or
 CREATE POLICY assignee_update ON portal.assigned_actions FOR UPDATE USING (assignee = portal.current_principal() AND org_id = ANY(portal.current_org_ids()))
   WITH CHECK (assignee = portal.current_principal() AND org_id = ANY(portal.current_org_ids()));
 CREATE POLICY tenant_read ON portal.assigned_action_history FOR SELECT USING (org_id = ANY(portal.current_org_ids()));
-CREATE POLICY tenant_insert ON portal.assigned_action_history FOR INSERT WITH CHECK (org_id = ANY(portal.current_org_ids()) AND by = portal.current_principal());
+CREATE POLICY tenant_insert ON portal.assigned_action_history FOR INSERT WITH CHECK (org_id = ANY(portal.current_org_ids()) AND actor = portal.current_principal());
 
 GRANT SELECT, INSERT ON portal.assigned_actions, portal.assigned_action_history TO portal_app;
 GRANT UPDATE (status, updated_at) ON portal.assigned_actions TO portal_app;
