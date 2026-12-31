@@ -25,7 +25,7 @@ export const FALLBACK_VARIANT = 'default-catalogue'
 type Seen = { assetKey: string; at: number }
 const TTL_MS = 30 * 60 * 1000, MAX_IDS = 1000, MAX_EVENTS = 20
 const g = globalThis as unknown as { __demoInterest?: Map<string, Seen[]> }
-const store = () => (g.__demoInterest ??= new Map())
+const store = (): Map<string, Seen[]> => (g.__demoInterest ??= new Map<string, Seen[]>())
 
 export function remember(aid: string, assetKey: string, now = Date.now()) {
   const m = store()
