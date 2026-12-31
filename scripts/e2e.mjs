@@ -38,7 +38,21 @@ const EXPECTED_4XX = /^Failed to load resource: the server responded with a stat
 // control checks." error. WebKit only, that exact shape only; counted and listed in test-results/e2e-webkit-console.json,
 // never dropped silently. Real Safari: UNTESTED.
 const WEBKIT_PREFETCH_ABORT = /^uncaught: \S*[?&]_rsc=[A-Za-z0-9_-]+ due to access control checks\.?$/
+// Browser-process crashes are failures; record where they happened (last main-frame URLs) so the report can say.
+const crashes = []
 function watch(page) {
+  const trail = []
+  page.on('framenavigated', (f) => { if (f === page.mainFrame()) { trail.push(f.url().replace(BASE, '')); if (trail.length > 4) trail.shift() } })
+  // After a full navigation, wait until React has hydrated (html[data-hydrated], set by the shell's Toasts) before the
+  // test types or clicks: Playwright WebKit hydrates later than Chromium, and a click before hydration is a native form
+  // submit, not the app's handler (run 52890430573 webkit). A person sees the page before using it. Portal pages only.
+  for (const m of ['goto', 'reload']) {
+    const orig = page[m].bind(page)
+    page[m] = async (...a) => { const r = await orig(...a); const path = new URL(page.url()).pathname
+      if (r && r.status() < 400 && !path.startsWith('/admin') && !path.startsWith('/api') && !path.startsWith('/portal-api')) await page.waitForSelector('html[data-hydrated]', { state: 'attached', timeout: 15000 }).catch(() => {})
+      return r }
+  }
+  page.on('crash', () => { crashes.push({ trail: [...trail] }); console.log(`       ${BROWSER} page crashed after: ${trail.join(' → ')}`) })
   page.on('console', (m) => { if (m.type() === 'error') consoleLog.push({ url: page.url(), text: m.text().slice(0, 400) }) })
   page.on('pageerror', (e) => consoleLog.push({ url: page.url(), text: `uncaught: ${String(e?.message ?? e).slice(0, 400)}` }))
 }
@@ -51,6 +65,11 @@ async function t(name, fn) {
   catch (e) { results.push({ name, ok: false, error: String(e?.message ?? e).slice(0, 500) }); console.log(`  FAIL ${name}\n       ${String(e?.message ?? e).split('\n')[0]}`) }
 }
 const expect = (cond, msg) => { if (!cond) throw new Error(msg) }
+// Waits for a toast; on timeout says where the page was and what it showed, so a browser difference can be told apart.
+const toastSeen = (page, what) => page.waitForSelector('.toast').catch(async (e) => {
+  const st = await page.evaluate(() => ({ status: document.querySelector('[data-testid="proposal"]')?.getAttribute('data-status') ?? null, region: document.querySelector('[data-testid="toast-region"]')?.textContent ?? null })).catch(() => null)
+  throw new Error(`no toast after ${what} on ${page.url().replace(BASE, '')} (${JSON.stringify(st)}): ${String(e?.message ?? e).split('\n')[0]}`)
+})
 const jid = async (org, objective) => (await db.query(`SELECT j.id FROM portal.journeys j JOIN portal.organizations o ON o.id = j.org_id WHERE o.name = $1 AND j.objective_key = $2 ORDER BY j.started_at LIMIT 1`, [org, objective])).rows[0]?.id
 
 async function as(persona, { viewport = { width: 1440, height: 900 }, reducedMotion = 'no-preference' } = {}) {
@@ -478,7 +497,7 @@ await t('Proposal lifecycle: author revises (new version), approver requests cha
   const s = await as('sam'); await s.page.goto(`/workspace/journeys/${samJ}?tab=proposal`)
   await s.page.click('[data-testid="create-proposal"]'); await s.page.waitForSelector('[data-testid="proposal"][data-status="draft"]', { timeout: 20000 })
   await s.page.fill('[data-testid="assumptions-input"]', 'Customer provides SSO metadata\nDemo assumption added in e2e')
-  await s.page.click('[data-testid="save-revision"]'); await s.page.waitForSelector('.toast')
+  await s.page.click('[data-testid="save-revision"]'); await toastSeen(s.page, 'save as new version')
   await s.page.waitForFunction(() => document.querySelector('[data-testid="proposal-assumptions"]')?.textContent?.includes('Demo assumption added in e2e'))
   const pid = (await db.query('SELECT id FROM portal.proposals WHERE journey_id = $1', [samJ])).rows[0].id
   const vers = (await db.query('SELECT version FROM portal.proposal_versions WHERE proposal_id = $1 ORDER BY version', [pid])).rows.map((r) => r.version)
@@ -487,7 +506,7 @@ await t('Proposal lifecycle: author revises (new version), approver requests cha
   await s.ctx.close()
   const av = await as('avery'); await av.page.goto(`/workspace/journeys/${samJ}?tab=proposal`)
   await av.page.click('[data-testid="open-review"]'); await av.page.waitForURL((u) => u.pathname === `/workspace/journeys/${samJ}` && u.searchParams.get('tab') === 'proposal')
-  await av.page.click('[data-testid="request-changes"]'); await av.page.waitForSelector('.toast') // empty comment refused client-side
+  await av.page.click('[data-testid="request-changes"]'); await toastSeen(av.page, 'request changes with no comment') // empty comment refused client-side
   expect(await av.page.locator('[data-testid="proposal"]').getAttribute('data-status') === 'in_review', 'no comment → still in review')
   await av.page.fill('[data-testid="review-comment"]', 'Split the SSO work into its own milestone.')
   await av.page.click('[data-testid="request-changes"]'); await av.page.waitForSelector('[data-testid="proposal"][data-status="changes_requested"]', { timeout: 15000 })
@@ -874,7 +893,7 @@ await t('Console: no page logged an error or an uncaught exception (expected 4xx
 })
 
 const passed = results.filter((r) => r.ok).length, failed = results.length - passed
-writeFileSync(RESULTS, JSON.stringify({ at: new Date().toISOString(), browser: BROWSER, base: BASE, passed, failed, results, axe: axeReport, ids: idReport, workflow: workflowEvidence, console: consoleLog }, null, 2))
+writeFileSync(RESULTS, JSON.stringify({ at: new Date().toISOString(), browser: BROWSER, base: BASE, crashes, passed, failed, results, axe: axeReport, ids: idReport, workflow: workflowEvidence, console: consoleLog }, null, 2))
 console.log(`\nE2E (${BROWSER}): ${passed} passed, ${failed} failed (${results.length} checks); axe pages ${axeReport.length}; id/test-id pages ${idReport.length}`)
 await browser.close(); await db.end()
 process.exit(failed ? 1 : 0)

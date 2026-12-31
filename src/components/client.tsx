@@ -24,6 +24,8 @@ export function Toasts() {
       setTimeout(() => setItems((x) => x.filter((i) => i.id !== id)), 4200)
     }
     window.addEventListener('portal-toast', on)
+    // Marks the page interactive (React has attached its handlers): tests wait for it instead of racing hydration.
+    document.documentElement.setAttribute('data-hydrated', '')
     return () => window.removeEventListener('portal-toast', on)
   }, [])
   return (
