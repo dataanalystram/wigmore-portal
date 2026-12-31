@@ -1,20 +1,27 @@
 /**
- * End-to-end scenarios in real Chromium against `next start` (dev-persona build profile), plus axe, three
+ * End-to-end scenarios (the legacy suite, 35 checks) against `next start` (dev-persona build profile), plus axe, three
  * breakpoints, reduced motion, duplicate-id / critical test-id crawler and preview screenshots.
  * Needs: BASE (default http://localhost:3000), DATABASE_URI (owner; only to look up seeded ids / age a journey).
- * Writes test-results/e2e.json and screenshots/preview/*.png. Exit code 1 if any check fails.
+ * E2E_BROWSER=chromium|firefox|webkit (default chromium; M11 item 8 runs the full suite on all three in CI).
+ * Playwright's WebKit build on Linux is NOT Safari: a WebKit pass says nothing about Safari on macOS/iOS (UNTESTED).
+ * Writes test-results/e2e.json (Chromium) or test-results/e2e-<browser>.json and screenshots/preview[-<browser>]/*.png.
+ * Exit code 1 if any check fails.
  */
-import { chromium } from 'playwright'
+import { chromium, firefox, webkit } from 'playwright'
 import AxeBuilder from '@axe-core/playwright'
 import pg from 'pg'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 
 const BASE = process.env.BASE ?? 'http://localhost:3000'
-const SHOTS = 'screenshots/preview'
+const BROWSER = process.env.E2E_BROWSER ?? 'chromium'
+const engine = { chromium, firefox, webkit }[BROWSER]
+if (!engine) throw new Error(`unknown E2E_BROWSER ${BROWSER}`)
+const SHOTS = BROWSER === 'chromium' ? 'screenshots/preview' : `screenshots/preview-${BROWSER}`
+const RESULTS = BROWSER === 'chromium' ? 'test-results/e2e.json' : `test-results/e2e-${BROWSER}.json`
 mkdirSync(SHOTS, { recursive: true }); mkdirSync('test-results', { recursive: true })
 const db = new pg.Pool({ connectionString: process.env.DATABASE_URI })
-const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {})
+const browser = await engine.launch(BROWSER === 'chromium' && process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {})
 const results = []
 const axeReport = []
 const idReport = []
@@ -851,7 +858,7 @@ await t('Console: no page logged an error or an uncaught exception (expected 4xx
 })
 
 const passed = results.filter((r) => r.ok).length, failed = results.length - passed
-writeFileSync('test-results/e2e.json', JSON.stringify({ at: new Date().toISOString(), base: BASE, passed, failed, results, axe: axeReport, ids: idReport, workflow: workflowEvidence, console: consoleLog }, null, 2))
-console.log(`\nE2E: ${passed} passed, ${failed} failed (${results.length} checks); axe pages ${axeReport.length}; id/test-id pages ${idReport.length}`)
+writeFileSync(RESULTS, JSON.stringify({ at: new Date().toISOString(), browser: BROWSER, base: BASE, passed, failed, results, axe: axeReport, ids: idReport, workflow: workflowEvidence, console: consoleLog }, null, 2))
+console.log(`\nE2E (${BROWSER}): ${passed} passed, ${failed} failed (${results.length} checks); axe pages ${axeReport.length}; id/test-id pages ${idReport.length}`)
 await browser.close(); await db.end()
 process.exit(failed ? 1 : 0)
