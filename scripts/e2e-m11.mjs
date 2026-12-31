@@ -434,9 +434,11 @@ await t('Website demo, consent granted: a viewed topic selects its approved vari
   expect(aid && aid.httpOnly && /^[0-9a-f-]{36}$/.test(aid.value), `wig_aid: ${JSON.stringify(aid)}`)
   await shot(d.page, 'demo-website-variant', true)
   // Withdrawal: back to the fallback and the anonymous id is deleted.
+  // The withdrawal's own /track call deletes the id server-side: wait for its answer, not a fixed delay.
+  const withdrawn = d.page.waitForResponse((r) => new URL(r.url()).pathname === `${DEMO}/track` && r.request().method() === 'POST', { timeout: 15000 })
   await d.page.click('[data-testid="demo-consent-reject"]')
   await d.page.waitForSelector('[data-testid="demo-website"][data-consent="denied"]', { timeout: 15000 })
-  await d.page.waitForTimeout(300); await d.page.reload()
+  expect((await withdrawn).status() === 204, 'withdrawal /track answered 204'); await d.page.reload()
   const after = await demoState(d.page)
   expect(after.variant === 'default-catalogue' && !(await aidCookie(d.ctx)), `after withdrawal: ${JSON.stringify(after)}`)
   await d.ctx.close()
