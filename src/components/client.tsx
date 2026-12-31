@@ -4,7 +4,11 @@ import { useRouter } from 'next/navigation'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 export async function postJSON<T = unknown>(url: string, body: unknown): Promise<{ ok: boolean; status: number; data: T & { error?: string; detail?: unknown } }> {
-  const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), credentials: 'same-origin' })
+  // A request that never got an answer (offline, or cancelled because the person navigated away: Firefox rejects it with
+  // "NetworkError when attempting to fetch resource", run 52890430573) is a failed save, not an uncaught exception.
+  let r: Response
+  try { r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), credentials: 'same-origin' }) }
+  catch { return { ok: false, status: 0, data: { error: 'Not saved. Check your connection and try again.' } as T & { error?: string; detail?: unknown } } }
   const data = await r.json().catch(() => ({}))
   return { ok: r.ok, status: r.status, data }
 }

@@ -782,11 +782,11 @@ await t('Design: hero preview fills the right column; toasts sit in the content 
   const s = await as('sam'); await s.page.goto('/workspace/account'); await s.page.click('[data-testid="pref-service-email"]')
   const tb = await s.page.locator('.toast').first().boundingBox(); const right = (1440 + 1200) / 2
   expect(tb && tb.x + tb.width <= right + 1 && tb.x + tb.width >= right - 48, `toast right edge ${tb && Math.round(tb.x + tb.width)} within the content column (≤ ${right})`)
-  await s.page.click('[data-testid="pref-service-email"]'); await s.ctx.close() // restore the preference
+  await s.page.click('[data-testid="pref-service-email"]'); await s.page.waitForLoadState('networkidle'); await s.ctx.close() // restore the preference
   const sm = await as('sam', { viewport: { width: 390, height: 844 } }); await sm.page.goto('/workspace/account'); await sm.page.click('[data-testid="pref-service-email"]')
   const mb = await sm.page.locator('.toast').first().boundingBox()
   expect(mb && mb.x >= 0 && mb.x + mb.width <= 390, `mobile toast inside the viewport (${JSON.stringify(mb)})`)
-  await sm.page.click('[data-testid="pref-service-email"]')
+  await sm.page.click('[data-testid="pref-service-email"]'); await sm.page.waitForLoadState('networkidle') // restore saved before leaving
   const samJ = await jid('Contoso Analytics', 'improve-education')
   await sm.page.goto(`/workspace/journeys/${samJ}`); await sm.page.waitForSelector('[data-testid="tabs-wrap"]')
   await sm.page.waitForFunction(() => document.querySelector('[data-testid="tabs-wrap"]')?.getAttribute('data-more-right') === 'true', null, { timeout: 5000 })
