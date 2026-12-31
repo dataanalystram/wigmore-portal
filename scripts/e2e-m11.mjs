@@ -302,6 +302,30 @@ await t('Outcome verification: full cycle in the UI: record → evidence → req
   await th.ctx.close(); await av.ctx.close()
 })
 
+// ============ Item 3: engagement-to-outcome evidence
+await t('Evidence chain: the approver sees event → rule → shown → interaction → measured → verified per decision, the report with its denominators and the association label', async () => {
+  const s = await as('avery'); await s.page.goto('/internal/evidence'); await s.page.waitForSelector('[data-testid="chain"]')
+  expect((await s.page.locator('[data-testid="association-label"]').textContent()) === 'Observed association, not causal attribution', 'labelled as association, not attribution')
+  const row = (c) => s.page.locator(`[data-testid="chain-00000000-0000-4000-8000-00000000c00${c}"]`)
+  expect(await row(1).count() === 1 && await row(2).count() === 1 && await row(3).count() === 1, 'the three seeded decisions are listed')
+  const a = async (c, k) => row(c).getAttribute(k)
+  expect(await a(1, 'data-rule') === 'journey-deliver-banner' && await a(1, 'data-impressions') === '1' && await a(1, 'data-clicks') === '1', 'decision 1: shown and clicked')
+  expect(Number(await a(1, 'data-measured')) >= 3 && Number(await a(1, 'data-verified')) >= 1, `decision 1: later results ${await a(1, 'data-measured')} and verifications ${await a(1, 'data-verified')}`)
+  expect(await a(3, 'data-impressions') === '0' && (await row(3).textContent()).includes('not shown'), 'decision 3: eligible, not shown')
+  const v = async (k) => Number(await s.page.locator(`[data-testid="chain-${k}"]`).getAttribute('data-value'))
+  const [el, sh, it, di, co, ve] = [await v('eligible'), await v('shown'), await v('interacted'), await v('dismissed'), await v('completed'), await v('verified')]
+  expect(el >= 3 && sh >= 2 && sh <= el && it >= 1 && it <= sh && di >= 1 && di <= sh && co <= sh && ve >= 1, `report ${JSON.stringify({ el, sh, it, di, co, ve })}`)
+  const defs = await s.page.locator('[data-testid="chain-report"]').textContent()
+  expect(defs.includes('of eligible') && defs.includes('of shown') && defs.includes('journeys shown'), 'each figure states its denominator')
+  expect((await s.page.locator('[data-testid="chain-denominators"]').textContent()).startsWith('Denominators:'), 'denominators defined on screen')
+  await axe(s.page, 'evidence chain (approver)')
+  await shot(s.page, 'evidence-chain', true)
+  await s.ctx.close()
+  const c = await as('cora'); await c.page.goto('/internal/evidence'); await c.page.waitForSelector('[data-testid="chain"]')
+  expect(await c.page.locator('[data-testid="chain-00000000-0000-4000-8000-00000000c003"]').count() === 1 && await c.page.locator('[data-testid="chain-00000000-0000-4000-8000-00000000c001"]').count() === 0, 'consultant: delegated organisation only')
+  await c.ctx.close()
+})
+
 // ============ console (always last)
 await t('Console: no page logged an error or an uncaught exception (expected 4xx resource lines counted separately)', async () => {
   const bad = consoleLog.filter((c) => !EXPECTED_4XX.test(c.text))
