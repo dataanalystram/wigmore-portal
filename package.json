@@ -18,7 +18,8 @@
     "test:unit": "tsx scripts/unit-test.ts",
     "test:db": "tsx scripts/db-test.ts",
     "test:guard": "tsx scripts/guard-test.ts",
-    "test:e2e": "node scripts/e2e.mjs"
+    "test:e2e": "node scripts/e2e.mjs",
+    "postinstall": "node scripts/vendor-monaco.mjs"
   },
   "dependencies": {
     "@payloadcms/db-postgres": "3.90.2",
@@ -35,7 +36,8 @@
     "tsx": "^4.23.15",
     "typescript": "5.7.3",
     "@types/node": "22.19.9",
-    "@types/react": "19.2.14"
+    "@types/react": "19.2.14",
+    "@monaco-editor/react": "4.7.0"
   },
   "overrides": {
     "dompurify": "3.5.2",

@@ -19,6 +19,8 @@ const ADMIN_CSP = [
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
   "connect-src 'self'",
+  // Monaco (Payload's JSON field editor, self-hosted under /vendor/monaco) starts its language worker from a blob: URL.
+  "worker-src 'self' blob:",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",

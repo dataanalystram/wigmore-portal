@@ -11,7 +11,9 @@ const secret = process.env.PAYLOAD_SECRET
 if (!secret && process.env.NODE_ENV === 'production') throw new Error('PAYLOAD_SECRET is required')
 
 export default buildConfig({
-  admin: { user: 'users', meta: { titleSuffix: ' · Wigmore Portal configuration' }, importMap: { baseDir: path.resolve(dirname) } },
+  admin: { user: 'users', meta: { titleSuffix: ' · Wigmore Portal configuration' }, importMap: { baseDir: path.resolve(dirname) },
+    // Self-hosted Monaco for the JSON fields, so the admin CSP stays script-src 'self' (scripts/vendor-monaco.mjs).
+    components: { providers: ['/components/admin/MonacoLocal#MonacoLocal'] } },
   collections: [Objectives, QuestionSets, Pathways, PersonalizationRules, ContentVariants, EngagementTemplates, Packages, Users],
   secret: secret ?? 'dev-only-not-a-secret-change-me-0000000000',
   typescript: { outputFile: path.resolve(dirname, 'payload-types.ts') },
