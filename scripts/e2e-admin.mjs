@@ -244,6 +244,13 @@ await t('Invalid configuration is refused with a visible error: a rule whose act
 
 await t('Personalisation rule: configured (conditions, audience, action, placement) and saved as a draft', async () => {
   const p = admin.page
+  // The invalid-save error toast from the previous test is still stacked (Sonner keeps error toasts until closed): the
+  // stray red toast behind the success toast in the M11 screenshot. It is that real, expected error, not a new one.
+  // Close it, as a person would, so this screenshot shows only this save's outcome.
+  const stale = p.locator('.payload-toast-container [data-sonner-toast]')
+  const staleText = (await stale.allTextContents()).join(' | ')
+  expect(!staleText || /invalid|error/i.test(staleText), `only the expected error toast is left over: "${staleText.slice(0, 160)}"`)
+  for (let i = 0; i < 5 && (await stale.count()); i++) { await stale.first().locator('[data-close-button]').click({ timeout: 3000 }).catch(() => {}); await p.waitForTimeout(400) }
   // Same form, now valid.
   await setJson(p, 'conditions', { all: [{ ctx: 'view', op: 'eq', value: 'overview' }, { ctx: 'objectiveKeys', op: 'includes', value: K.objective }] })
   await p.fill('#field-priority', '900')

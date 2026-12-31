@@ -359,7 +359,8 @@ jobs:
       - name: Compose file has no secrets of its own (every secret is a required ${VAR:?})
         run: |
           docker compose version
-          ! grep -nE '(PAYLOAD_SECRET|PORTAL_SESSION_KEY|PORTAL_APP_PASSWORD):\s*[^$ ]' docker-compose.yml
+          ! grep -nE '^[[:space:]]+(PAYLOAD_SECRET|PORTAL_SESSION_KEY|PORTAL_APP_PASSWORD):[[:space:]]*[^[:space:]$]' docker-compose.yml
+          [ "$(grep -cE '^[[:space:]]+(PAYLOAD_SECRET|PORTAL_SESSION_KEY|PORTAL_APP_PASSWORD): \$\{[A-Z_]+:\?' docker-compose.yml)" = "3" ]
       - name: docker compose up -d --build
         run: docker compose up -d --build
       - name: Wait for health (db and app)

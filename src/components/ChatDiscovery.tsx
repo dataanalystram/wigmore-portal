@@ -44,7 +44,7 @@ export function ChatDiscovery({ journeyId, qs, initial, startAt, locked }: { jou
 
   const goTo = (qid: string | null) => { setCurrent(qid); setPending(null); setPicked([]); setNotes([]); setText('') }
 
-  async function save(input: AnswerInput, echo: string) {
+  async function save(input: AnswerInput, _echo: string) {
     if (!q || locked) return
     const local = validateAnswer(q, input)
     if (!local.ok) { say('portal', local.error, 'error'); setTurn((n) => n + 1); return }
@@ -55,8 +55,8 @@ export function ChatDiscovery({ journeyId, qs, initial, startAt, locked }: { jou
     if (!r.ok) { say('portal', r.data.error ?? 'Not saved. Check your connection and try again.', 'error'); return }
     const after = { ...answers, [q.qid]: local.answer }
     setAnswers(after)
+    // No "Saved: …" bubble: the answered pair just above (question + your answer, with Change) already shows it (M11 nit).
     goTo(r.data.next)
-    if (echo) say('portal', `Saved: ${echo}`)
   }
 
   async function send(raw: string) {

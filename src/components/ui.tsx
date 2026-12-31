@@ -57,7 +57,9 @@ export function OutcomeMeter({ scale, baseline, target, actual, testId }: { scal
         <i className="meter-mark target" style={{ left: pct(scale.targetAt) }} data-testid={testId ? `${testId}-target` : undefined} />
         {scale.baselineAt > 0 && <i className="meter-mark base" style={{ left: pct(scale.baselineAt) }} />}
       </div>
-      <div className="meter-scale"><span>Baseline {baseline}</span><span className={scale.exceeded ? 'ok' : undefined}>{actual === null ? 'Not measured yet' : `Actual ${actual} · ${summary.toLowerCase()}`}</span><span>Target {target}</span></div>
+      {/* Beyond target the target mark moves inward, so its label sits under the mark (M11 design nit), kept off the edges. */}
+      {scale.exceeded && <div className="meter-target-row"><span style={{ left: pct(Math.min(0.88, Math.max(0.12, scale.targetAt))) }} data-testid={testId ? `${testId}-target-label` : undefined}>Target {target}</span></div>}
+      <div className="meter-scale"><span>Baseline {baseline}</span><span className={scale.exceeded ? 'ok' : undefined}>{actual === null ? 'Not measured yet' : `Actual ${actual} · ${summary.toLowerCase()}`}</span>{scale.exceeded ? <span aria-hidden="true" /> : <span>Target {target}</span>}</div>
     </div>
   )
 }

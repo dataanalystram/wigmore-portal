@@ -477,3 +477,14 @@ p, li, dd { overflow-wrap: anywhere; } /* long ids, rule keys and e-mail subject
 /* ---- M11: engagement-to-outcome report */
 .chain-report > div { display: flex; flex-direction: column; }
 .chain-report .chain-def { margin-top: 4px; font-size: var(--t-xs); line-height: 1.4; }
+
+/* ---- M11 design nits (DESIGN-REVIEW "recorded for the next pass") */
+/* Outcome meter beyond target: the Target label sits centred under the target mark, not at the scale's right end. */
+.meter-target-row { position: relative; height: 1.1em; font-family: var(--mono); font-size: .7rem; color: var(--dim); }
+.meter-target-row span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
+/* History rail: the time keeps its line; a long "approver · requested changes vN" wraps in its own column instead. */
+.history-row { flex-wrap: nowrap; }
+.history-row > :first-child { flex: 1 1 auto; }
+.history-row > :last-child { flex: 0 0 auto; white-space: nowrap; }
+/* Rule cards on phones: the first ghost action lines up with the labels above it (it sat 10 px in, its own padding). */
+@media (max-width: 720px) { .rule-table .rule-actions > .btn-ghost:first-child { margin-left: -10px; } }
