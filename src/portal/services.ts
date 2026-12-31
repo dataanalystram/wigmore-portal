@@ -7,7 +7,7 @@ import { decide, placementOf, type Action, type Decision, type Exposure, type Pl
 import { progress, step, summarize, validateAnswer, visibleQuestions } from '../engine/discovery'
 import { buildRoadmap, type Pathway } from '../engine/recommend'
 import { fingerprint, NEEDS_COMMENT, priceDraft, transition, type Capability, type ProposalStatus } from '../engine/commercial'
-import { achievement, isDelayed, outcomeHistory, outcomeTransition, type ReviewRow, type VersionRow } from '../engine/outcomes'
+import { achievement, isDelayed, outcomeHistory, outcomeTransition, type ReviewRow, type VersionRow, type VersionView } from '../engine/outcomes'
 import { emphasise, experienceFor } from '../engine/experience'
 import { inAppNotices, selectEngagements } from './engagement'
 import type { Answers, AnswerState, Ctx, QuestionSet } from '../engine/types'
@@ -137,7 +137,8 @@ export async function loadJourney(a: Actor, id: string, opts: { engagement?: boo
     const rec = await repo.latestRecommendation(t, id), roadmap = await repo.latestRoadmap(t, id), proposal = await repo.proposalFor(t, id)
     const milestones = await repo.milestones(t, id), decisions = await repo.decisionLog(t, id), revs = await repo.revisions(t, id)
     // M11: each outcome with its version history, reviews and what this actor may do with it.
-    const outcomes = []
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const outcomes: (Record<string, any> & { history: VersionView[]; caps: { contributor: boolean; reviewer: boolean; authored: boolean } })[] = []
     for (const o of await repo.outcomes(t, id)) {
       const versions = (await t.query(`SELECT v.version, v.kind, v.actual, v.source, v.created_by, v.created_at, p.display_name AS by FROM portal.outcome_versions v LEFT JOIN portal.people_in_scope p ON p.id = v.created_by WHERE v.outcome_id = $1 ORDER BY v.version, v.id`, [o.id])).rows as VersionRow[]
       const reviews = (await t.query(`SELECT r.version, r.decision, r.reviewer, r.reason, r.at, p.display_name AS reviewer_name FROM portal.outcome_verifications r LEFT JOIN portal.people_in_scope p ON p.id = r.reviewer WHERE r.outcome_id = $1 ORDER BY r.at`, [o.id])).rows as ReviewRow[]
