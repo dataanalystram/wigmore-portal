@@ -2,7 +2,8 @@
 /**
  * Supply-chain gate (security pass, docs/ASVS-L2.md V15, docs/SECURITY-REVIEW.md §CI). Exit 1 on any failure.
  *  1. Lockfile integrity: every installed package resolves from https://registry.npmjs.org/ with a sha512 integrity.
- *  2. Lockfile and package.json agree: every direct dependency is in the lockfile root with the same spec.
+ *  2. Lockfile and package.json agree: every direct dependency is in the lockfile root with the same spec, and is an
+ *     exact version equal to the locked one (no ranges).
  *  3. Registry existence (slopsquatting guard): every direct dependency exists on the public registry at the locked
  *     version, and was published at least 7 days before the lockfile's newest change was made (no brand-new names).
  *  4. GitHub Actions: every `uses:` pinned to a 40-hex commit SHA; no `pull_request_target`; top-level permissions are
@@ -33,6 +34,8 @@ for (const kind of ['dependencies', 'devDependencies']) {
   for (const [name, spec] of Object.entries(pkg[kind] ?? {})) {
     expect(root[kind]?.[name] === spec, `lockfile root ${kind}.${name} = ${root[kind]?.[name]} matches package.json ${spec}`)
     expect(!!lock.packages[`node_modules/${name}`], `${name} is installed from the lockfile`)
+    // Exact pins: a direct dependency names one version, the one the lockfile resolved (no ^/~ ranges, tags or URLs).
+    expect(/^\d+\.\d+\.\d+(-[\w.]+)?$/.test(spec) && lock.packages[`node_modules/${name}`]?.version === spec, `${kind}.${name} pinned exactly: ${spec} = locked ${lock.packages[`node_modules/${name}`]?.version}`)
   }
 }
 

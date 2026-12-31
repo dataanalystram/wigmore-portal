@@ -24,7 +24,7 @@ export function sameOrigin(req: Request): boolean {
  * Refusals inside a service (403/404 on a resource) are written to portal.audit_events instead (repo.audit).
  */
 export function refused(req: Request, status: number, reason: string, key?: string) {
-  const route = new URL(req.url).pathname.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, ':id').slice(0, 120)
+  const route = scrubText(new URL(req.url).pathname.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, ':id').slice(0, 120))
   console.warn(JSON.stringify({ evt: 'portal.refused', status, reason, route, client: key ?? null, at: new Date().toISOString() }))
 }
 export function handler<T, P = Record<string, string>>(schema: V<T>, fn: (a: Actor | null, body: T, params: P) => Promise<unknown>, opts: Opts = {}) {
