@@ -14,6 +14,6 @@ export const PERSONAS: Persona[] = [
   { key: 'alex', name: 'Alex Romero', role: 'Gainsight AE', org: 'Gainsight AE desk', scenario: 'Explores Wigmore services in AE language' },
   { key: 'cora', name: 'Cora Diaz', role: 'Wigmore consultant', org: 'Delegated: Contoso Analytics', scenario: 'Works on behalf of an authorised customer' },
   { key: 'pat', name: 'Pat Mensah', role: 'Partner', org: 'One granted Fabrikam journey', scenario: 'Collaborates on an explicitly assigned journey' },
-  { key: 'avery', name: 'Avery Chen', role: 'Commercial approver', org: 'Assigned: Contoso, Northwind', scenario: 'Reviews draft scope and pricing' },
+  { key: 'avery', name: 'Avery Chen', role: 'Commercial approver', org: 'Assigned: Contoso, Northwind, Tailspin', scenario: 'Reviews draft scope and pricing' },
   { key: 'ezra', name: 'Ezra Quinn', role: 'Experience admin', org: 'No customer access', scenario: 'Configures and simulates personalisation rules' },
 ]

@@ -138,7 +138,12 @@ test('evidence: tenant-safe by RLS: consultant sees only delegated organisations
   const orgs = new Set(c.rows.map((r) => r.org_name).filter(Boolean))
   assert.ok(orgs.size >= 1 && [...orgs].every((o) => o === 'Contoso Analytics'), `consultant orgs: ${[...orgs].join(', ')}`)
   const a = await eng.evidence(actors.avery, { days: 30 })
-  assert.ok([...new Set(a.rows.map((r) => r.org_name).filter(Boolean))].every((o) => ['Contoso Analytics', 'Northwind Learning'].includes(o)))
+  // The approver's scope is every organisation it is assigned to (seed: Contoso, Northwind and Tailspin). Checked against the
+  // memberships themselves, so the assertion follows the seed instead of a hand-kept list (it was stale and went unreported).
+  const averyOrgs = (await owner.query(`SELECT o.name FROM portal.organizations o WHERE o.id = ANY($1::uuid[])`, [actors.avery.orgIds])).rows.map((r) => r.name as string)
+  assert.ok(averyOrgs.length >= 1 && !averyOrgs.includes('Fabrikam Health'), `approver scope: ${averyOrgs.join(', ')}`)
+  const seen = [...new Set(a.rows.map((r) => r.org_name).filter(Boolean))] as string[]
+  assert.ok(seen.every((o) => averyOrgs.includes(o)), `approver evidence orgs ${seen.join(', ')} outside scope ${averyOrgs.join(', ')}`)
   const z = await eng.evidence(actors.ezra, { days: 30 })
   assert.ok(z.rows.every((r) => r.journey_id === null && r.org_name === null), 'administrator: organisation-less rows only')
   for (const k of ['sam', 'priya', 'pat']) assert.equal(await status(eng.evidence(actors[k], {})), 403)
