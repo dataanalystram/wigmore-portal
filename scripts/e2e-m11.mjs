@@ -1,0 +1,239 @@
+/**
+ * M11 end-to-end suite (Chromium): conversational discovery (education, migration, retention, form/conversation switch),
+ * outcome verification, the engagement-to-outcome evidence chain and the assigned-actions view.
+ * Same harness rules as e2e-m10.mjs: every test that runs is listed in the result file; nothing is skipped silently.
+ * Needs a fresh seed, the dev-persona build on BASE (default http://localhost:3000) and DATABASE_URI (owner, read-only use
+ * except where a test says so). Writes test-results/e2e-m11-<browser>.json and screenshots/m11/<browser>/*.png.
+ */
+import { chromium, firefox, webkit } from 'playwright'
+import AxeBuilder from '@axe-core/playwright'
+import pg from 'pg'
+import { mkdirSync, writeFileSync } from 'node:fs'
+
+const BASE = process.env.BASE ?? 'http://localhost:3000'
+const BROWSER = process.env.E2E_BROWSER ?? 'chromium'
+const SHOTS = `screenshots/m11/${BROWSER}`
+mkdirSync(SHOTS, { recursive: true }); mkdirSync('test-results', { recursive: true })
+const db = new pg.Pool({ connectionString: process.env.DATABASE_URI })
+const engine = { chromium, firefox, webkit }[BROWSER]
+if (!engine) throw new Error(`unknown E2E_BROWSER ${BROWSER}`)
+const browser = await engine.launch()
+const results = [], axeReport = [], consoleLog = []
+const EXPECTED_4XX = /^(Failed to load resource: the server responded with a status of 4\d\d|.*status of 4\d\d)/
+const newContext = browser.newContext.bind(browser)
+browser.newContext = async (o) => {
+  const c = await newContext(o)
+  c.on('page', (page) => {
+    page.on('console', (m) => { if (m.type() === 'error') consoleLog.push({ url: page.url(), text: m.text().slice(0, 400) }) })
+    page.on('pageerror', (e) => consoleLog.push({ url: page.url(), text: `uncaught: ${String(e?.message ?? e).slice(0, 400)}` }))
+  })
+  return c
+}
+async function t(name, fn) {
+  const started = Date.now()
+  try { await fn(); results.push({ name, ok: true, ms: Date.now() - started }); console.log(`  ok   ${name}`) }
+  catch (e) { results.push({ name, ok: false, error: String(e?.message ?? e).slice(0, 800) }); console.log(`  FAIL ${name}\n       ${String(e?.message ?? e).split('\n')[0]}`) }
+}
+const expect = (cond, msg) => { if (!cond) throw new Error(msg) }
+const jid = async (org, objective) => (await db.query(`SELECT j.id FROM portal.journeys j JOIN portal.organizations o ON o.id = j.org_id WHERE o.name = $1 AND j.objective_key = $2 ORDER BY j.started_at LIMIT 1`, [org, objective])).rows[0]?.id
+const count = async (sql, p) => (await db.query(sql, p)).rows[0].n
+async function as(persona, { viewport = { width: 1440, height: 900 } } = {}) {
+  const ctx = await browser.newContext({ baseURL: BASE, viewport })
+  const r = await ctx.request.post('/auth/dev', { headers: { origin: BASE, 'content-type': 'application/json' }, data: { persona } })
+  expect(r.ok(), `sign-in ${persona}: ${r.status()}`)
+  const page = await ctx.newPage()
+  return { ctx, page, api: (url, data = {}) => ctx.request.post(url, { headers: { origin: BASE, 'content-type': 'application/json' }, data }) }
+}
+async function axe(page, label) {
+  const ax = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()
+  const bad = ax.violations.filter((v) => ['serious', 'critical'].includes(v.impact))
+  axeReport.push({ page: label, violations: ax.violations.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.length })) })
+  expect(bad.length === 0, `${label}: axe serious/critical: ${bad.map((v) => `${v.id}(${v.nodes.length}) at ${v.nodes.slice(0, 2).map((n) => n.target.join(' ')).join(' | ')}`).join(', ')}`)
+  const dupT = await page.evaluate(() => { const c = {}; document.querySelectorAll('[data-testid]').forEach((e) => { const k = e.getAttribute('data-testid'); c[k] = (c[k] ?? 0) + 1 }); return Object.entries(c).filter(([, n]) => n > 1).map(([k]) => k) })
+  expect(dupT.length === 0, `${label}: duplicate data-testid ${dupT.join(', ')}`)
+}
+const shot = async (page, name, full = false) => { if (full) await page.evaluate(() => window.scrollTo(0, 0)); await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: full, animations: 'disabled' }) }
+
+// ---------------------------------------------------------------- conversation helpers
+const chatQid = (page) => page.locator('[data-testid="chat"]').getAttribute('data-qid')
+const chatTurn = async (page) => Number(await page.locator('[data-testid="chat"]').getAttribute('data-turn'))
+/** Type a reply and wait until the conversation has handled it (data-turn moves on). */
+async function say(page, text) {
+  const n = await chatTurn(page)
+  await page.fill('[data-testid="chat-input"]', text)
+  await page.press('[data-testid="chat-input"]', 'Enter')
+  await page.waitForFunction((k) => Number(document.querySelector('[data-testid="chat"]')?.getAttribute('data-turn')) > k, n, { timeout: 15000 })
+}
+/** Click a clarification button (confirm / pick / value) and wait for the save. */
+async function pick(page, testId) {
+  const n = await chatTurn(page)
+  await page.click(`[data-testid="${testId}"]`)
+  await page.waitForFunction((k) => Number(document.querySelector('[data-testid="chat"]')?.getAttribute('data-turn')) > k, n, { timeout: 15000 })
+}
+/** Answer the current question with `text`, asserting which question it was and (optionally) that it was saved as asked. */
+async function answer(page, qid, text) {
+  expect(await chatQid(page) === qid, `expected question ${qid}, conversation is at ${await chatQid(page)}`)
+  await say(page, text)
+  const after = await chatQid(page)
+  const clarify = await page.locator('[data-testid="chat-clarify"]').count()
+  const err = await page.locator('[data-tone="error"]').count()
+  expect(after !== qid && !clarify && !err, `${qid}: "${text}" was not taken as an answer (now at ${after}, clarify ${clarify}, error ${err}: ${err ? await page.locator('[data-tone="error"]').last().textContent() : ''})`)
+}
+const savedAnswer = async (journeyId, qid) => (await db.query('SELECT state, value, revision FROM portal.answers WHERE journey_id = $1 AND qid = $2', [journeyId, qid])).rows[0]
+async function completeInChat(page, journeyId, pathway) {
+  await page.waitForSelector('[data-testid="chat-review"]')
+  expect(await page.locator('[data-testid="chat-complete"]').isEnabled(), 'complete is enabled once every required question is answered')
+  await page.click('[data-testid="chat-complete"]')
+  await page.waitForURL(new RegExp(`/workspace/journeys/${journeyId}\\?tab=recommendation`), { timeout: 20000 })
+  await page.waitForSelector('[data-testid="recommendation"]')
+  const got = await page.locator('[data-testid="recommendation"]').getAttribute('data-pathway')
+  expect(got === pathway, `recommendation pathway ${got} (want ${pathway}): the same engine as the form`)
+  const stage = (await db.query('SELECT stage FROM portal.journeys WHERE id = $1', [journeyId])).rows[0].stage
+  expect(stage === 'recommend', `journey stage after completion ${stage}`)
+}
+
+console.log(`E2E M11 against ${BASE} in ${BROWSER}`)
+
+// ============ Item 1: conversational discovery
+await t('Conversation (education): entry from the ask box, objective confirmed, ambiguity asks to pick and confirm, validation, completion → same recommendation engine', async () => {
+  const s = await as('priya')
+  const org = (await db.query(`SELECT id FROM portal.organizations WHERE name = 'Northwind Learning'`)).rows[0].id
+  const before = await count('SELECT count(*)::int n FROM portal.journeys WHERE org_id = $1', [org])
+  await s.page.goto('/'); await s.page.fill('[data-testid="objective-input"]', 'We want to launch a customer academy for training')
+  await s.page.click('[data-testid="ask-chat"]')
+  await s.page.waitForURL(/\/workspace\/chat\?text=/)
+  await s.page.waitForSelector('[data-testid="chat-start-reply"]')
+  expect(await s.page.locator('[data-testid="chat-start-reply"]').getAttribute('data-kind') === 'confirm', 'one clear starting point is confirmed, not started silently')
+  expect(await count('SELECT count(*)::int n FROM portal.journeys WHERE org_id = $1', [org]) === before, 'nothing stored before the person chooses')
+  await axe(s.page, 'chat start')
+  await s.page.click('[data-testid="chat-objective-improve-education"]')
+  await s.page.waitForURL(/\/discover\?mode=chat$/); await s.page.waitForSelector('[data-testid="chat-current"]')
+  const id = s.page.url().match(/journeys\/([0-9a-f-]{36})\//)[1]
+  expect(await count('SELECT count(*)::int n FROM portal.journeys WHERE org_id = $1', [org]) === before + 1, 'exactly one journey created')
+  expect((await db.query('SELECT objective_text FROM portal.journeys WHERE id = $1', [id])).rows[0].objective_text === 'We want to launch a customer academy for training', 'the typed objective is kept on the journey')
+  expect(await s.page.locator('[data-testid="mode-chat"]').getAttribute('aria-current') === 'page', 'mode switch shows Conversation')
+  // Ambiguous: "yes" fits two options → pick; then "no" matches one option only partly → confirm.
+  await say(s.page, 'yes')
+  expect(await s.page.locator('[data-testid="chat-clarify"]').getAttribute('data-kind') === 'choose', '"yes" asks to pick')
+  expect(await s.page.locator('[data-testid="chat-pick-skilljar"]').count() === 1 && await s.page.locator('[data-testid="chat-pick-other"]').count() === 1 && await s.page.locator('[data-testid="chat-pick-none"]').count() === 0, 'only the two "yes" options are offered')
+  expect(!(await savedAnswer(id, 'lms_status')), 'nothing saved while ambiguous')
+  await say(s.page, 'no')
+  expect(await s.page.locator('[data-testid="chat-clarify"]').getAttribute('data-kind') === 'confirm', '"no" asks to confirm')
+  await axe(s.page, 'chat clarify')
+  await shot(s.page, 'chat-confirm', true)
+  await pick(s.page, 'chat-confirm-yes')
+  expect((await savedAnswer(id, 'lms_status'))?.value === 'none', 'confirmed answer saved through the same endpoint')
+  await answer(s.page, 'training_today', 'Live webinars and knowledge base articles')
+  expect(JSON.stringify((await savedAnswer(id, 'training_today')).value) === '["webinars","docs"]', 'multi-choice answer read from free text')
+  await answer(s.page, 'audiences', 'Customer end users, Customer admins')
+  await answer(s.page, 'content_readiness', 'Some exists, needs rework')
+  await say(s.page, 'lots of them')
+  expect(await chatQid(s.page) === 'learner_volume' && (await s.page.locator('[data-tone="error"]').last().textContent()).includes('Enter a number'), 'invalid number refused with the form’s message')
+  await answer(s.page, 'learner_volume', 'about 1,200 a year')
+  expect(Number((await savedAnswer(id, 'learner_volume')).value) === 1200, 'number read as 1200')
+  await answer(s.page, 'success_metric', 'Days to complete onboarding')
+  await answer(s.page, 'baseline', '30')
+  await answer(s.page, 'target', '20')
+  await answer(s.page, 'blockers', 'Team bandwidth')
+  await answer(s.page, 'target_date', "I don't know")
+  expect((await savedAnswer(id, 'target_date')).state === 'unknown', '"I don’t know" saves an unknown answer')
+  await axe(s.page, 'chat review')
+  await shot(s.page, 'chat-education-review', true)
+  await completeInChat(s.page, id, 'edu-new-academy')
+  await s.ctx.close()
+})
+
+await t('Conversation (migration): resumes a journey started in the form, shows the earlier answer, branches on the destination, completes to the migration pathway', async () => {
+  const id = await jid('Fabrikam Health', 'migrate-platform')
+  const s = await as('mara')
+  await s.page.goto(`/workspace/journeys/${id}/discover?mode=chat`); await s.page.waitForSelector('[data-testid="chat-current"]')
+  expect((await s.page.locator('[data-testid="chat-answered-current_platform"]').textContent()).includes('ChurnZero'), 'earlier form answer shown in the conversation')
+  await answer(s.page, 'destination', 'gainsight')
+  await answer(s.page, 'data_objects', 'Accounts and hierarchy, contacts and health score history')
+  expect(JSON.stringify((await savedAnswer(id, 'data_objects')).value) === '["accounts","contacts","health_history"]', 'labels containing "and" are kept whole')
+  await answer(s.page, 'history_years', '3 years')
+  await answer(s.page, 'workflow_complexity', '10 to 50 rules')
+  await answer(s.page, 'integrations', 'Salesforce and Zendesk')
+  await answer(s.page, 'migration_readiness', 'Yes, with time allocated')
+  await answer(s.page, 'success_metric', 'Records reconciled after cut-over (%)')
+  await answer(s.page, 'baseline', '92')
+  await answer(s.page, 'target', '99.5')
+  await answer(s.page, 'blockers', 'not sure')
+  await answer(s.page, 'target_date', '2099-06-30')
+  expect(await s.page.locator('[data-testid="chat-answered-destination_needs"]').count() === 0, 'the comparison branch (destination undecided) stays hidden, as in the form')
+  await completeInChat(s.page, id, 'cs-migration-gainsight')
+  await s.ctx.close()
+})
+
+await t('Conversation (retention): objective confirmed, partial match confirmed by typing yes, several numbers and a two-way date asked back, completes to health scoring', async () => {
+  const s = await as('sam')
+  await s.page.goto('/workspace/chat'); await s.page.fill('[data-testid="chat-objective-input"]', 'We need to reduce churn before renewal')
+  await s.page.press('[data-testid="chat-objective-input"]', 'Enter')
+  await s.page.waitForSelector('[data-testid="chat-start-reply"][data-kind="confirm"]')
+  await s.page.click('[data-testid="chat-objective-reduce-churn"]')
+  await s.page.waitForURL(/\/discover\?mode=chat$/); await s.page.waitForSelector('[data-testid="chat-current"]')
+  const id = s.page.url().match(/journeys\/([0-9a-f-]{36})\//)[1]
+  await answer(s.page, 'churn_rate', 'roughly 14%')
+  await answer(s.page, 'segments', 'Mid-market')
+  await say(s.page, 'in the CRM')
+  expect(await s.page.locator('[data-testid="chat-clarify"]').getAttribute('data-kind') === 'confirm', 'a partial match is confirmed')
+  await say(s.page, 'yes')
+  expect((await savedAnswer(id, 'visibility')).value === 'spreadsheets', 'typed "yes" confirmed it')
+  await answer(s.page, 'adoption_signals', 'Product usage events and support tickets')
+  await answer(s.page, 'evidence_readiness', 'Partly')
+  await answer(s.page, 'improvement', 'Earlier risk alerts')
+  await answer(s.page, 'success_metric', 'Gross revenue retention (%)')
+  await answer(s.page, 'baseline', '86')
+  await say(s.page, '91 or 92')
+  expect(await s.page.locator('[data-testid="chat-clarify"]').getAttribute('data-kind') === 'choose_value', 'two numbers: asked which')
+  await pick(s.page, 'chat-value-0')
+  expect(Number((await savedAnswer(id, 'target')).value) === 91, 'picked number saved')
+  await answer(s.page, 'blockers', 'Budget not confirmed')
+  await say(s.page, '04/03/2099')
+  expect(await s.page.locator('[data-testid="chat-clarify"]').getAttribute('data-kind') === 'choose_value', 'a day/month date is asked back')
+  await pick(s.page, 'chat-value-0')
+  expect((await savedAnswer(id, 'target_date')).value === '2099-03-04', 'day-first reading saved')
+  await completeInChat(s.page, id, 'retention-health')
+  await s.ctx.close()
+})
+
+await t('Conversation (switch mode): form → conversation → form on one journey: no duplicate assessment, no lost answer, a change is a new revision', async () => {
+  const id = await jid('Contoso Analytics', 'improve-education')
+  const org = (await db.query(`SELECT org_id FROM portal.journeys WHERE id = $1`, [id])).rows[0].org_id
+  const journeys0 = await count('SELECT count(*)::int n FROM portal.journeys WHERE org_id = $1', [org])
+  const s = await as('sam')
+  await s.page.goto(`/workspace/journeys/${id}/discover`); await s.page.waitForSelector('[data-testid="question-form"][data-qid="completion_rate"]')
+  await s.page.fill('[data-testid="answer-number"]', '40'); await s.page.click('[data-testid="question-next"]')
+  await s.page.waitForSelector('[data-testid="question-form"][data-qid="skilljar_integrations"]')
+  await s.page.click('[data-testid="mode-chat"]'); await s.page.waitForURL(/mode=chat/); await s.page.waitForSelector('[data-testid="chat-current"]')
+  expect((await s.page.locator('[data-testid="chat-answered-completion_rate"]').textContent()).includes('40'), 'form answer shown in the conversation')
+  await answer(s.page, 'skilljar_integrations', 'Gainsight CS and Salesforce')
+  // Revise an earlier answer from the conversation.
+  await s.page.click('[data-testid="chat-change-completion_rate"]'); await s.page.waitForSelector('[data-testid="chat-current"][data-qid="completion_rate"]')
+  await answer(s.page, 'completion_rate', '45')
+  await axe(s.page, 'chat switch')
+  await shot(s.page, 'chat-switch', true)
+  await s.page.click('[data-testid="mode-form"]'); await s.page.waitForURL((u) => !u.search.includes('mode=chat')); await s.page.waitForSelector('[data-testid="question-form"]')
+  expect(await s.page.locator(`[data-testid="question-list"] li[data-state="answered"], [data-testid="question-list"] li[data-state="current"]`).count() >= 4, "form lists the answers given in the conversation")
+  await s.page.click('[data-testid="jump-skilljar_integrations"]'); await s.page.waitForSelector('[data-testid="question-form"][data-qid="skilljar_integrations"]')
+  expect(await s.page.locator('[data-testid="choice-gainsight"] input').isChecked() && await s.page.locator('[data-testid="choice-salesforce"] input').isChecked(), 'conversation answer is pre-filled in the form')
+  expect(await count('SELECT count(*)::int n FROM portal.journeys WHERE org_id = $1', [org]) === journeys0, 'no duplicate assessment')
+  expect(await count('SELECT count(*)::int n FROM portal.answers WHERE journey_id = $1', [id]) === 4, 'four answers on the one journey (2 seeded + 2 new)')
+  const rc = await savedAnswer(id, 'completion_rate')
+  expect(Number(rc.value) === 45 && rc.revision === 2, `the change is revision 2 (got ${rc.revision}, value ${rc.value})`)
+  expect(await count(`SELECT count(*)::int n FROM portal.answer_revisions WHERE journey_id = $1 AND qid = 'completion_rate'`, [id]) === 2, 'both revisions kept')
+  await s.ctx.close()
+})
+
+// ============ console (always last)
+await t('Console: no page logged an error or an uncaught exception (expected 4xx resource lines counted separately)', async () => {
+  const bad = consoleLog.filter((c) => !EXPECTED_4XX.test(c.text))
+  writeFileSync(`test-results/e2e-m11-${BROWSER}-console.json`, JSON.stringify({ expected4xx: consoleLog.length - bad.length, errors: bad }, null, 2))
+  expect(bad.length === 0, `${bad.length} console errors: ${bad.slice(0, 4).map((c) => `${c.url} ${c.text}`).join(' | ')}`)
+})
+
+await browser.close(); await db.end()
+const failed = results.filter((r) => !r.ok)
+writeFileSync(`test-results/e2e-m11-${BROWSER}.json`, JSON.stringify({ browser: BROWSER, passed: results.length - failed.length, total: results.length, results, axe: axeReport }, null, 2))
+console.log(`\nE2E M11 ${BROWSER}: ${results.length - failed.length}/${results.length} passed`)
+process.exit(failed.length ? 1 : 0)
