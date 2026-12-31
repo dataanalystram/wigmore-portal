@@ -101,3 +101,22 @@ while authorisation, organisation isolation and approvals are untouched (a rule 
   collection and stops use at decision time.
 - **Requires Mark (DR-P3):** whether website events of a person who later signs in may be joined to their portal context
   (identity stitching). Not built: the website id `wig_aid` is anonymous by design and the portal never reads it.
+
+## 6. Local integration demo (M11 item 6)
+
+`/demo/website` in the portal is a **local integration demo, not the public website** (labelled so on the page, and
+not served when `PORTAL_ENV=production`). It shows the website contract above driving content:
+
+- **Consent**: the same `wig_consent` cookie, format and rules (`src/lib/consent.ts`); the page's own buttons write it.
+- **Events**: `POST /demo/website/track` takes the site's body `{event, assetKey, path}` with the same token rule,
+  size limit, path-only rule and rate limit. Without current performance consent it answers `204`, collects nothing,
+  and deletes the anonymous `wig_aid` cookie and what it held; the page also sends nothing before consent.
+- **Anonymous only**: the demo never reads the portal session and never writes to the portal database. What it
+  remembers is keyed by the random `wig_aid`, kept in process memory for 30 minutes, at most 1,000 ids (gone on
+  restart). A signed-in person who uses it gets no `web:*` event and no name on the page (e2e checks both).
+- **Content**: with consent and a known topic, the approved (published) Payload content variant for that topic;
+  otherwise the generic fallback `default-catalogue`. Mapping: `objective_migrate-platform` → `case-migration`,
+  `objective_improve-onboarding` → `case-onboarding`, `objective_improve-education` → `new-academy-guide`.
+- Evidence: e2e-m11 tests for consent absent, granted (then withdrawn) and denied, plus the no-linking test;
+  unit test for variant choice and the anonymous memory. A shared cookie or event store across domains is DR-M11-6.
+
