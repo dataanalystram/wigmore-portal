@@ -152,3 +152,27 @@ test('outcome verification: history keeps every version with its evidence and re
   assert.deepEqual(r.verified, { version: 1, actual: 87, achievement: 'not_achieved', current: false }, 'the verified value stays the verified version, not the newer self-reported one')
   assert.equal(outcomeReadings({ target: 91, direction: 'increase', verified_version: null }, []).selfReported, null)
 })
+
+// ---------- item 4: assigned actions (demonstration routing)
+import { actionMove, derivedStatus, dueDate, isOverdue, ROUTING } from '../src/engine/actions'
+test('assigned actions: only the assignee moves a manual action; closed is closed; responses and corrections need a note', () => {
+  const help = { kind: 'help_request' as const, status: 'open' as const, isAssignee: true }
+  assert.deepEqual(actionMove(help, 'respond', 'Booked a call for Tuesday'), { ok: true, to: 'responded' })
+  assert.deepEqual(actionMove(help, 'request_correction', 'Please correct the completion rate'), { ok: true, to: 'correction_requested' })
+  assert.deepEqual(actionMove(help, 'complete'), { ok: true, to: 'completed' })
+  assert.equal((actionMove({ ...help, isAssignee: false }, 'complete') as { status: number }).status, 403, 'not the assignee')
+  assert.equal((actionMove(help, 'respond', 'ok') as { status: number }).status, 422, 'a response needs a note')
+  assert.equal((actionMove({ ...help, status: 'completed' }, 'respond', 'Too late now') as { status: number }).status, 409)
+  assert.equal((actionMove({ kind: 'discovery_review', status: 'open', isAssignee: true }, 'respond', 'Looks fine to me') as { status: number }).status, 409, 'only help requests take a response')
+  assert.equal((actionMove({ kind: 'commercial_review', status: 'open', isAssignee: true }, 'complete') as { status: number }).status, 409, 'derived actions are not moved by hand')
+})
+test('assigned actions: derived status follows the subject; due dates and overdue use the demonstration offsets', () => {
+  assert.equal(derivedStatus('commercial_review', 'open', { reviewed: true }), 'completed')
+  assert.equal(derivedStatus('commercial_review', 'open', { stillPending: true }), 'open')
+  assert.equal(derivedStatus('outcome_verification', 'open', {}), 'cancelled', 'superseded or withdrawn without a review')
+  assert.equal(derivedStatus('help_request', 'responded', { reviewed: true }), 'responded', 'manual actions keep their own status')
+  assert.equal(dueDate('help_request', new Date('2026-12-30T12:00:00Z')), '2027-01-01')
+  assert.equal(ROUTING.outcome_verification.dueDays, 5)
+  assert.equal(isOverdue('2026-12-29', 'open', new Date('2026-12-30T00:00:00Z')), true)
+  assert.equal(isOverdue('2026-12-29', 'completed', new Date('2026-12-30T00:00:00Z')), false)
+})

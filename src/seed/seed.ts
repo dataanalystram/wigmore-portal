@@ -180,6 +180,17 @@ await engagementEvent('impression', DEMO_CHAIN.shownClicked, 'journey-deliver-ba
 await chainDecision(DEMO_CHAIN.shownDismissed, tailspin, jTheo, 'portal_visit', 'journey-deliver-banner', 'banner', theo, days(-6))
 await engagementEvent('impression', DEMO_CHAIN.shownDismissed, 'journey-deliver-banner', theo, days(-6)); await engagementEvent('dismissed', DEMO_CHAIN.shownDismissed, 'journey-deliver-banner', theo, days(-6))
 await chainDecision(DEMO_CHAIN.notShown, contoso, jC2, 'proposal_submitted', 'proposal-review-notify', null, cora, days(-2))
+
+// M11 item 4: assigned actions under demonstration routing (fictional): a commercial review, an outcome verification and a help request.
+const assign = async (orgId: string, journeyId: string, kind: string, subject: string, version: number | null, assignee: string, by: string, due: number, at: Date) => {
+  await asPrincipal(by)
+  const id = (await db.query(`INSERT INTO portal.assigned_actions (org_id, journey_id, kind, subject_id, subject_version, assignee, due_date, dedupe_key, created_by, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+    [orgId, journeyId, kind, subject, version, assignee, ymd(due), `seed:${kind}:${subject}:${assignee}`, by, at])).rows[0].id
+  await db.query(`INSERT INTO portal.assigned_action_history (action_id, org_id, journey_id, from_status, to_status, note, by, at) VALUES ($1,$2,$3,NULL,'open','Routed (demonstration routing)',$4,$5)`, [id, orgId, journeyId, by, at])
+}
+await assign(contoso, jC2, 'commercial_review', prop, 1, avery, cora, 1, days(-2))
+await assign(tailspin, jTheo, 'outcome_verification', grr, 2, avery, theo, 3, days(-2))
+await assign(contoso, jSam, 'help_request', jSam, null, cora, sam, 1, days(-1))
 await db.query(`INSERT INTO portal.outcomes (journey_id, org_id, metric, unit, direction, baseline, target, actual, period_start, period_end, is_demo) VALUES ($1,$2,'Days of warning before a churn risk','days','increase',7,30,NULL,$3,$4,true)`, [jTheo, tailspin, ymd(-30), ymd(60)])
 await db.query('COMMIT')
 await db.end()
