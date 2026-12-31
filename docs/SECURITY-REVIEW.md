@@ -14,6 +14,7 @@ they found something.
 | ID | Severity | Title | Fixed in |
 |---|---|---|---|
 | F10 | High | Four Payload collections fell back to "any signed-in Payload user" for create/update/delete | `27e9238` |
+| F11 | Medium | Payload admin cookie honoured from any Origin (`csrf` empty); cookie not Strict, not Secure on https | `57ea4ac`, `d937c40` |
 | F1 | High | Payload first-user registration let anyone become `experience_admin` on an empty users table | `036cecc` |
 | F2 | Medium | Rate-limiter eviction: flooding new keys reset every bucket, including an active limit | `036cecc` |
 | F3 | Medium | Session cookie without `__Host-` prefix (cookie tossing / fixation from a sibling host) | `036cecc` |
@@ -46,6 +47,21 @@ they found something.
   sets; may edit content variants only` (calls each collection's real access functions as an editor and as an admin).
 - **Residual.** The test exercises the access functions Payload calls, not an editor over HTTP (no editor login exists
   in the e2e seed). Field-level access is covered for `roles`, `ruleVersion` and `fictional` only.
+
+### F11 — Payload admin cookie and CSRF allowlist (Medium)
+- **Exploit path.** Payload 3.90.2 `extractJWT` accepts its `payload-token` cookie from any `Origin` while
+  `config.csrf` is empty, and its cookie defaults to non-Secure. The browser's SameSite=Lax default stops most cross-site
+  POSTs, but a *same-site* page (any sibling subdomain of the portal's registrable domain, e.g. a compromised marketing
+  host) can `fetch('/api/packages?where[id][exists]=true', {method: 'DELETE', credentials: 'include'})` with a signed-in
+  admin's cookie attached, and Payload would act on it. Off https the cookie would also travel in clear.
+- **Evidence.** `src/payload.config.ts:13-18` (`csrf`), `src/collections/config.ts:165-167` (`USERS_AUTH.cookies`).
+- **Fix.** `csrf: [PORTAL_ORIGIN]`; admin cookie `SameSite=Strict`, `Secure` on https origins. With the allowlist set,
+  Payload also refuses the cookie on a request that has neither `Origin` nor `Sec-Fetch-Site` (a non-browser replay).
+- **Tests.** e2e-admin `Admin cookie: HttpOnly SameSite=Strict, and a cookie-authenticated request from a foreign
+  Origin is not signed in` (logs the cookie flags, `/api/users/me` with a foreign Origin → `null`, bare replay → `null`,
+  foreign-Origin `DELETE /api/packages` → 403); unit-security `Payload admin lockout …` asserts the cookie settings.
+- **Residual.** SameSite=Strict means an admin following a link from e-mail to `/admin` signs in again. Secure is
+  verified only by configuration (CI is http): **UNTESTED** on real TLS.
 
 ### F1 — Payload first-register (High)
 - **Exploit path.** Payload serves `POST /api/users/first-register` (and the `/admin/create-first-user` form) while the

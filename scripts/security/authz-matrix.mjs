@@ -156,7 +156,7 @@ for (const persona of PERSONAS) {
   const v = await visible(persona)
   for (const e of ID_ENDPOINTS) {
     const seeded = e.notices ? (await db.query(`SELECT id FROM portal.engagements WHERE recipient <> $1 AND channel = 'in_app' AND NOT (id = ANY($2::uuid[])) ORDER BY id LIMIT 1`, [v.pid, [FIX.engagements ?? randomUUID()]])).rows[0]?.id
-      : await foreignRow(e.table, v, `AND NOT (t.id = ANY($3::uuid[]))`, [FIX[e.table] ?? randomUUID()])
+      : await foreignRow(e.table, v, `AND NOT (t.id = ANY($3::uuid[]))`, [[FIX[e.table] ?? randomUUID()]])
     const probes = [['seeded', seeded], ['fixture', FIX[e.table]]].filter(([, id]) => id)
     const label0 = `${persona} ${e.path('<id>')}`
     if (!FIX[e.table]) { check(false, 'idor', `${label0}: no foreign ${e.table} row to probe (fixture missing)`); continue }
