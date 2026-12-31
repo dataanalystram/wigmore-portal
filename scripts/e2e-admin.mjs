@@ -128,6 +128,7 @@ async function overviewBanner(page) {
 await t('Admin login: the seeded experience administrator signs in to /admin and sees the Experience collections', async () => {
   admin = await adminSession()
   await admin.page.goto('/admin'); await admin.page.waitForLoadState('networkidle')
+  await admin.page.getByText('Objectives', { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30000 })
   for (const label of ['Objectives', 'Question Sets', 'Pathways', 'Personalization Rules', 'Engagement Templates']) {
     expect(await admin.page.getByText(label, { exact: true }).filter({ visible: true }).count() > 0, `dashboard lists ${label}`)
   }
@@ -368,7 +369,7 @@ await t('Non-admin personas are refused: a signed-in customer gets the Payload l
   const s = await as('sam')
   await s.page.goto('/admin/collections/personalization-rules')
   await s.page.waitForURL(/\/admin\/login/, { timeout: 20000 })
-  expect(await s.page.locator('#field-email').isVisible(), 'login form shown')
+  await s.page.locator('#field-email').waitFor({ state: 'visible', timeout: 30000 })
   const r = await s.ctx.request.get('/api/personalization-rules?depth=0')
   expect(r.status() === 403, `REST rules for a non-admin: ${r.status()}`)
   const u = await s.ctx.request.get('/api/users?depth=0')
