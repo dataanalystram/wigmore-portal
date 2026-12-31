@@ -93,3 +93,30 @@ test('Security log lines: one JSON line, no PII, no log injection, subjects hash
   assert.equal(authFailureReason(Object.assign(new Error('"aud" claim check failed'), { code: 'ERR_JWT_CLAIM_VALIDATION_FAILED' })), 'ERR_JWT_CLAIM_VALIDATION_FAILED')
   assert.equal(authFailureReason(new Error('user jane.doe@example.test is odd')), 'error', 'unknown messages are not echoed')
 })
+
+test('F10 Payload collection access: an editor cannot create, update or delete rules, templates, packages, objectives or question sets; may edit content variants only', () => {
+  const all = collections as unknown as Record<string, { slug: string; access: Record<string, (a: unknown) => unknown> }>
+  const editor = { req: { user: { id: 7, collection: 'users', roles: ['editor'] }, context: {} } }
+  const admin = { req: { user: { id: 1, collection: 'users', roles: ['experience_admin'] }, context: {} } }
+  const want: Record<string, Record<string, boolean>> = {
+    'personalization-rules': { create: false, update: false, delete: false, readVersions: false },
+    'engagement-templates': { create: false, update: false, delete: false, readVersions: false },
+    packages: { create: false, update: false, delete: false, readVersions: false },
+    objectives: { create: false, update: false, delete: false, readVersions: false },
+    'question-sets': { create: false, update: false, delete: false, readVersions: false },
+    pathways: { create: false, update: false, delete: false, readVersions: false },
+    'content-variants': { create: true, update: true, delete: false, readVersions: false },
+    users: { create: false, update: false, delete: false },
+  }
+  const seen: string[] = []
+  for (const c of Object.values(all)) {
+    if (!c || typeof c !== 'object' || !('slug' in c) || !want[c.slug]) continue
+    seen.push(c.slug)
+    for (const [op, ok] of Object.entries(want[c.slug])) {
+      assert.equal(typeof c.access[op], 'function', `${c.slug}.${op} explicit`)
+      assert.equal(c.access[op](editor) === true, ok, `${c.slug}: editor ${op} → ${ok}`)
+      assert.equal(c.access[op](admin), true, `${c.slug}: experience_admin ${op} → true`)
+    }
+  }
+  assert.deepEqual(seen.sort(), Object.keys(want).sort(), 'every collection checked')
+})

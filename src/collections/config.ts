@@ -35,8 +35,12 @@ const configCollection = (c: Omit<CollectionConfig, 'versions' | 'access'> & { a
   // validate: drafts are validated too, so an invalid condition or action is refused on Save draft, not only on publish
   // (a draft is simulated in the rule console, so it must be well formed). M11 item 5.
   versions: { drafts: { validate: true }, maxPerDoc: 50 },
+  ...c,
+  // Security pass F10: `access` must come AFTER `...c`. It used to come before, so a collection that overrode one operation
+  // (`access: { read: runtimeOrStaff }`) replaced the whole object, and Payload's default for the missing operations
+  // (any signed-in Payload user) let an editor create, update and delete rules, templates and packages.
   access: { read: publishedOrStaff, create: isAdmin, update: isAdmin, delete: isAdmin, readVersions: isAdmin, ...c.access },
-  ...c, admin: { group: 'Experience', ...c.admin },
+  admin: { group: 'Experience', ...c.admin },
 })
 
 export const Objectives = configCollection({
