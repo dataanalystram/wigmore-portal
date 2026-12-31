@@ -13,11 +13,11 @@ import { useEffect, useState, type ReactNode } from 'react'
 
 const VS = '/vendor/monaco/vs'
 type AmdRequire = ((deps: string[], ok: (m: unknown) => void, err: (e: unknown) => void) => void) & { config: (c: unknown) => void }
-type MonacoWindow = Window & { monaco?: { editor?: unknown }; require?: AmdRequire }
+type MonacoWindow = { monaco?: { editor?: unknown }; require?: AmdRequire }
 let loading: Promise<void> | null = null
 
 function loadMonaco(): Promise<void> {
-  const w = window as MonacoWindow
+  const w = window as unknown as MonacoWindow
   if (w.monaco?.editor) return Promise.resolve()
   return (loading ??= new Promise<void>((resolve) => {
     const s = document.createElement('script')
