@@ -372,17 +372,25 @@ jobs:
       - name: Migrations and seed inside the app container (fictional demo data)
         run: docker compose exec -T app sh -c 'npx payload migrate && npx tsx scripts/portal-migrate.ts && npx tsx src/seed/seed.ts'
       - name: Status codes for /, /workspace (signed out), /sign-in and /admin
+        # A redirect() in a streamed Next.js page answers 200 with the redirect in the HTML (meta refresh to the target),
+        # not a 3xx (run 52890430573: /workspace 200, /admin 200). So each signed-out protected page is checked for its
+        # redirect target AND for the absence of its signed-in content; a 3xx to the same target is accepted too.
         run: |
           B=http://localhost:3000; F=0
           root=$(curl -s -o /dev/null -w '%{http_code}' $B/)
-          ws=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' $B/workspace)
+          ws=$(curl -s -o /tmp/ws.html -w '%{http_code}' $B/workspace); wsloc=$(curl -s -o /dev/null -w '%{redirect_url}' $B/workspace)
+          wsr=$(grep -cE 'sign-in\?next=(/|%2F)workspace' /tmp/ws.html || true); wsc=$(grep -c 'data-testid="next-action"' /tmp/ws.html || true)
           si=$(curl -s -o /tmp/si.html -w '%{http_code}' $B/sign-in); personas=$(grep -c 'persona-list' /tmp/si.html || true)
-          adm=$(curl -s -o /dev/null -w '%{http_code}' $B/admin); admf=$(curl -sL -o /dev/null -w '%{http_code} %{url_effective}' $B/admin)
-          echo "/ $root | /workspace $ws | /sign-in $si (persona-list $personas) | /admin $adm -> $admf"
+          adm=$(curl -s -o /tmp/adm.html -w '%{http_code}' $B/admin); admr=$(grep -cE '(/|%2F)admin(/|%2F)login' /tmp/adm.html || true)
+          login=$(curl -s -o /dev/null -w '%{http_code}' $B/admin/login)
+          echo "/ $root | /workspace $ws (redirect target in page: $wsr, 3xx location: ${wsloc:-none}, workspace content: $wsc) | /sign-in $si (persona-list $personas) | /admin $adm (login redirect in page: $admr) | /admin/login $login"
+          grep -oE '.{0,50}(sign-in\?next=|admin/login).{0,40}' /tmp/ws.html /tmp/adm.html | head -n 4
           [ "$root" = "200" ] || F=1
-          case "$ws" in 307*"/sign-in"*) ;; *) F=1 ;; esac
+          case "$ws" in 200) [ "$wsr" -ge 1 ] || F=1 ;; 307|303|302) case "$wsloc" in *"/sign-in?next=/workspace"*) ;; *) F=1 ;; esac ;; *) F=1 ;; esac
+          [ "$wsc" = "0" ] || F=1
           [ "$si" = "200" ] && [ "$personas" -ge 1 ] || F=1
-          case "$admf" in 200*"/admin"*) ;; *) F=1 ;; esac
+          [ "$adm" = "200" ] && [ "$admr" -ge 1 ] || F=1
+          [ "$login" = "200" ] || F=1
           [ $F -eq 0 ] || { docker compose logs --tail 80 app; exit 1; }
       - name: Tear down
         if: always()
