@@ -282,8 +282,8 @@ e2e-m10 Chromium full 14/14, e2e-faults 3/3, e2e-m10 Firefox core 9/9, e2e-m10 W
 
 ## M11: Conversational discovery, outcome verification, engagement-to-outcome evidence, human workflows, admin UI verification, website demo: items 1–6 green in CI (run 52882615514)
 
-Branch `m11`, draft PR #2. Items 7–10 (docker compose in CI, the 35 older e2e tests in Firefox and WebKit, the
-decision-register consolidation, the final matrix/review/merge) are not started here.
+Branch `m11`, PR #2. Items 7–10 (docker compose in CI, the 35 older e2e tests in Firefox and WebKit, the
+decision-register consolidation, the final matrix and freeze) are recorded in "M11 items 7–10" at the end of this section.
 
 **Items 1–4 (built earlier in M11):** conversational discovery (`/workspace/chat`, `?mode=chat`); outcome verification
 (`db/portal/006`, versioned results, return with a reason, reviewer rules in the database); the engagement-to-outcome
@@ -345,3 +345,59 @@ Chromium 35/35 (axe pages 68, id/test-id pages 68), e2e-m10 Chromium full 14/14,
 + 4 website demo), e2e-faults 3/3, e2e-m10 Firefox core 9/9, e2e-m10 WebKit core 9/9. From the e2e-admin job:
 e2e-admin Chromium 16/16, console 0 errors (2 expected 4xx lines from the non-admin refusals), self-hosted Monaco
 loader HTTP 200. Firefox and WebKit run only the e2e-m10 core subset (item 8 extends them).
+
+### M11 items 7–10 (31 Dec 2026, early morning)
+
+**Correction carried from the fix pass (DB counts).** The M10 figure "DB 32/32 (25 + 7)" was what CI *reported*, not
+what ran: `scripts/db-test.ts` and `scripts/db-m10-test.ts` ended with `process.exit(0)` in `after()`, which cut off the
+report of each file's last test, so 32 of 34 defined tests were reported (main run 52863717093, job log: `# tests 25`,
+`# tests 7`). The exit is gone; every file now reports all of its tests (see the counts below). One of the two hidden
+tests then failed on a stale assertion and was fixed (a6a1612).
+
+**Item 7: Docker Compose portability.** `docker-compose.yml` now runs Postgres 17 and the app (`Dockerfile`:
+`node:22-bookworm-slim`, runs as the image's `node` user, single stage so migrations and the seed run in the container).
+Non-secret settings come from `.env.example`; the three secrets (`PAYLOAD_SECRET`, `PORTAL_SESSION_KEY`,
+`PORTAL_APP_PASSWORD`) are required `${VAR:?}` values from a gitignored `.env` and the compose file has none of its own
+(the CI job checks both). CI job `compose-smoke` on a stock GitHub-hosted runner: `docker compose up -d --build`, waits for
+both health checks, runs Payload and portal migrations and the seed inside the app container, then checks `/`,
+`/workspace` signed out, `/sign-in` and `/admin`, and tears down with `down -v`. Finding: a `redirect()` in a streamed
+Next.js page answers **200** with the redirect in the HTML (meta refresh plus a `NEXT_REDIRECT;replace;…;307` digest),
+not a 3xx, so the job asserts the redirect target and the absence of signed-in content rather than a status code.
+Not a production image; TLS and a real reverse proxy stay UNTESTED.
+
+**Item 8: the legacy e2e suite (35) on Firefox and WebKit.** `scripts/e2e.mjs` takes `E2E_BROWSER`; a matrix job
+`e2e-xbrowser` (one job per browser, its own database) runs the full legacy suite and then the e2e-m10 core subset on a
+fresh seed. It replaces the cross-browser step in the `test` job, whose Firefox+WebKit install hung for 20+ minutes in run
+52884719750 (cancelled); each job installs one browser with a bounded, once-retried install. Playwright's WebKit on Linux
+is **not Safari**: a WebKit pass says nothing about Safari on macOS or iOS, which stays UNTESTED. Real failures found and
+fixed:
+- `postJSON` let a fetch that never got an answer throw, so a save cancelled by navigation (or a dropped connection)
+  became an uncaught exception (Firefox "NetworkError when attempting to fetch resource", WebKit "TypeError: Load
+  failed"). It now returns a failed save with the usual message.
+- Question focus: the runner focused the `<legend>`; Firefox did not leave focus on it (run 52889131548, Keyboard only).
+  Focus now goes to a `tabindex=-1` span with the prompt inside the legend, in every browser.
+- Test races Chromium tolerated: a `goto` right after a client navigation or an ActionButton's `router.refresh()`
+  aborted it, and Next's hard-navigation fallback then interrupted the `goto` (Navigation, S6). Full navigations in the
+  suite now wait for in-flight requests first and for hydration after (`html[data-hydrated]`, set by the shell), because
+  WebKit hydrates later and a click before hydration is a native form submit (Proposal lifecycle, Workflow migration).
+- Browser-specific allowance (WebKit only, the exact message only, identical to e2e-m10's): a Next.js RSC prefetch
+  cancelled by navigation is reported by WebKit as an uncaught "… due to access control checks." error. Counted and
+  listed in `test-results/e2e-webkit-console.json`, never dropped silently.
+{XB_RESULT}
+
+**Item 9: decision register.** `docs/DECISION-REGISTER.md` now groups all 24 decisions (18 from M10, DR-M11-1..6) into
+four tiers (blocking prototype completion; blocking real customer use; blocking production deployment; optional
+future), each with its owner (Mark), Proposal and a status label (Confirmed / Proposal / Requires Mark), and opens with a
+one-page "Decisions for Mark" covering tiers 1–3 only. DR-P2's earlier suggested retention periods were removed: they
+were invented; the periods are the DPO's to set.
+
+**Item 10: matrix, nits, freeze.** `docs/COVERAGE-MATRIX.md` and `docs/REQUIREMENTS-CHECKLIST.md` carry M11 rows (Done only
+with a run id) and an UNTESTED list: real Keycloak, real reverse proxy/TLS, real email, real Safari and devices, screen
+reader, file uploads. UI nits: the conversation no longer adds a "Saved: …" bubble under the answer it just showed; the
+stray red toast behind the admin success toast was the real, expected error toast from the preceding invalid-save test
+(Sonner keeps error toasts until closed), so e2e-admin now closes it (and checks it is that error) before the valid save;
+the outcome meter's "Target" label sits under the target mark when the result is beyond target; the history rail keeps
+the time on its line; on phones the first ghost action of a rule card lines up with the labels above it.
+
+{FINAL}
+
