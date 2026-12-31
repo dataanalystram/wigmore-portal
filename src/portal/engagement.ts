@@ -169,3 +169,33 @@ export async function evidence(a: Actor, f: EvidenceFilters) {
     return { rows, deliveries, totals, ruleIds }
   })
 }
+
+// ---------------------------------------------------------------- engagement-to-outcome evidence (M11 item 3)
+import { chainReport, PROGRESSION_EVENTS, type ChainRow } from '../engine/evidence'
+export { chainReport, PROGRESSION_EVENTS }
+/**
+ * The chain per decision: event (trigger) → rule evaluation (decision log: rule, version, outcome) → engagement shown
+ * (impressions with its correlation id) → interaction (clicks, dismissals, completions, same correlation id) → journey
+ * progression (the journey's later progression events) → measured outcome (result versions recorded later) → verification
+ * (verified reviews recorded later). Joined on the existing decision correlation id and journey id; nothing new is stored.
+ * Read under the actor's RLS scope. An observed sequence, not a causal attribution.
+ */
+export async function evidenceChain(a: Actor, f: { days?: number } = {}) {
+  if (!has(a, 'consultant', 'approver', 'gainsight_ae', 'experience_admin')) throw new HttpError(403, 'Internal personas only.')
+  const days = Math.min(Math.max(f.days ?? 30, 1), 400)
+  return repo.tx(a, async (t) => {
+    const rows = (await t.query(`
+      SELECT d.correlation_id, d.trigger, d.rule_id, d.rule_version, d.outcome, d.at, d.journey_id, o.name AS org_name, j.objective_key,
+        (SELECT count(*)::int FROM portal.journey_events e WHERE e.event = 'engagement_impression' AND e.data->>'correlationId' = d.correlation_id::text) AS impressions,
+        (SELECT count(*)::int FROM portal.journey_events e WHERE e.event = 'engagement_clicked' AND e.data->>'correlationId' = d.correlation_id::text) AS clicks,
+        (SELECT count(*)::int FROM portal.journey_events e WHERE e.event = 'engagement_dismissed' AND e.data->>'correlationId' = d.correlation_id::text) AS dismissals,
+        (SELECT count(*)::int FROM portal.journey_events e WHERE e.event = 'engagement_completed' AND e.data->>'correlationId' = d.correlation_id::text) AS completions,
+        COALESCE((SELECT array_agg(DISTINCT e.event) FROM portal.journey_events e WHERE e.journey_id = d.journey_id AND e.event = ANY($2::text[]) AND e.at > d.at), ARRAY[]::text[]) AS progression,
+        (SELECT count(*)::int FROM portal.outcome_versions v WHERE v.journey_id = d.journey_id AND v.kind = 'result' AND v.created_at > d.at) AS measured,
+        (SELECT count(*)::int FROM portal.outcome_verifications r WHERE r.journey_id = d.journey_id AND r.decision = 'verified' AND r.at > d.at) AS verified
+      FROM portal.decision_logs d JOIN portal.journeys j ON j.id = d.journey_id LEFT JOIN portal.organizations o ON o.id = d.org_id
+      WHERE d.journey_id IS NOT NULL AND d.rule_id IS NOT NULL AND d.outcome IN ('selected','fallback') AND d.at > now() - make_interval(days => $1)
+      ORDER BY d.at DESC, d.id DESC LIMIT 300`, [days, [...PROGRESSION_EVENTS]])).rows as ChainRow[]
+    return { rows: rows.map((r) => ({ ...r, progression: PROGRESSION_EVENTS.filter((e) => r.progression.includes(e)) })), report: chainReport(rows), days }
+  })
+}

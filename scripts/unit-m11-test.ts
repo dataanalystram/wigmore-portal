@@ -107,3 +107,48 @@ test('conversation: objective choice from the classifier: a clear leader is conf
   assert.equal(tie.kind, 'choose'); assert.equal((tie as { matches: unknown[] }).matches.length, 2)
   assert.equal(matchSingle('2', [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }]).kind, 'answer')
 })
+
+// ---------- item 2: outcome verification (pure rules mirrored by db/portal/006)
+import { achievement, outcomeHistory, outcomeReadings, outcomeTransition, type OutcomeState } from '../src/engine/outcomes'
+const C = { contributor: true, reviewer: false, authored: true }, R = { contributor: false, reviewer: true, authored: false }
+test('outcome verification: the state machine target_set → result_recorded → evidence_submitted → verification_pending → verified | returned', () => {
+  assert.deepEqual(outcomeTransition('target_set', 'record', C), { ok: true, to: 'result_recorded' })
+  assert.deepEqual(outcomeTransition('result_recorded', 'submit_evidence', C), { ok: true, to: 'evidence_submitted' })
+  assert.deepEqual(outcomeTransition('evidence_submitted', 'request_verification', C), { ok: true, to: 'verification_pending' })
+  assert.deepEqual(outcomeTransition('verification_pending', 'verify', R), { ok: true, to: 'verified' })
+  assert.deepEqual(outcomeTransition('verification_pending', 'return', R, { reason: 'Use the audited report' }), { ok: true, to: 'returned' })
+  for (const from of ['returned', 'verified', 'verification_pending'] as OutcomeState[]) assert.deepEqual(outcomeTransition(from, 'record', C), { ok: true, to: 'result_recorded' }, `revise from ${from}`)
+  assert.equal((outcomeTransition('target_set', 'submit_evidence', C) as { status: number }).status, 409, 'no evidence without a result')
+  assert.equal((outcomeTransition('result_recorded', 'request_verification', C) as { status: number }).status, 409, 'no verification request without evidence')
+  assert.equal((outcomeTransition('evidence_submitted', 'verify', R) as { status: number }).status, 409, 'only pending results are verified')
+})
+test('outcome verification: only authorised reviewers verify; self-verification is denied; returning needs a reason', () => {
+  assert.equal((outcomeTransition('verification_pending', 'verify', C) as { status: number }).status, 403, 'a contributor is not a reviewer')
+  const self = outcomeTransition('verification_pending', 'verify', { contributor: true, reviewer: true, authored: true })
+  assert.equal(self.ok, false); assert.equal((self as { status: number }).status, 403); assert.match((self as { error: string }).error, /someone else/)
+  assert.equal((outcomeTransition('verification_pending', 'return', R, { reason: ' no ' }) as { status: number }).status, 422)
+  assert.equal((outcomeTransition('target_set', 'record', R) as { status: number }).status, 403, 'a reviewer only does not record results')
+})
+test('outcome verification: achieved vs exceeded for higher-is-better and lower-is-better metrics', () => {
+  assert.equal(achievement({ target: 91, actual: 91, direction: 'increase' }), 'achieved')
+  assert.equal(achievement({ target: 91, actual: 93, direction: 'increase' }), 'exceeded')
+  assert.equal(achievement({ target: 91, actual: 88.5, direction: 'increase' }), 'not_achieved')
+  assert.equal(achievement({ target: 8, actual: 8, direction: 'decrease' }), 'achieved')
+  assert.equal(achievement({ target: 8, actual: 6, direction: 'decrease' }), 'exceeded', 'lower than target is better for a decreasing metric')
+  assert.equal(achievement({ target: 8, actual: 10, direction: 'decrease' }), 'not_achieved')
+  assert.equal(achievement({ target: 8, actual: null, direction: 'decrease' }), 'not_measured')
+})
+test('outcome verification: history keeps every version with its evidence and reviews; self-reported and verified are separate readings', () => {
+  const at = '2026-12-01T10:00:00.000Z'
+  const versions = [
+    { version: 1, kind: 'result' as const, actual: '87', source: 'tracker', created_by: 'u1', by: 'Theo', created_at: at },
+    { version: 1, kind: 'evidence' as const, actual: null, source: 'screenshot', created_by: 'u1', by: 'Theo', created_at: at },
+    { version: 2, kind: 'result' as const, actual: '92', source: 'report', created_by: 'u1', by: 'Theo', created_at: at }]
+  const reviews = [{ version: 1, decision: 'verified' as const, reviewer: 'u2', reviewer_name: 'Avery', reason: null, at }]
+  const h = outcomeHistory(versions, reviews)
+  assert.deepEqual(h.map((x) => x.version), [2, 1]); assert.equal(h[1].evidence[0].source, 'screenshot'); assert.equal(h[1].reviews[0].decision, 'verified')
+  const r = outcomeReadings({ target: 91, direction: 'increase', verified_version: 1 }, h)
+  assert.deepEqual(r.selfReported, { version: 2, actual: 92, achievement: 'exceeded' })
+  assert.deepEqual(r.verified, { version: 1, actual: 87, achievement: 'not_achieved', current: false }, 'the verified value stays the verified version, not the newer self-reported one')
+  assert.equal(outcomeReadings({ target: 91, direction: 'increase', verified_version: null }, []).selfReported, null)
+})

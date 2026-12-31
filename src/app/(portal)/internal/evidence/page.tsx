@@ -2,9 +2,9 @@ import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { getActor } from '@/auth/actor'
 import { Shell } from '@/components/Shell'
-import { ago, Status, stageLabel } from '@/components/ui'
+import { ago, eventLabel, Status, stageLabel } from '@/components/ui'
 import { TRIGGERS } from '@/engine/decision'
-import { evidence } from '@/portal/engagement'
+import { evidence, evidenceChain } from '@/portal/engagement'
 import { has } from '@/portal/types'
 
 export const dynamic = 'force-dynamic'
@@ -29,7 +29,9 @@ export default async function Evidence({ searchParams }: { searchParams: Promise
   if (!has(actor, 'consultant', 'approver', 'gainsight_ae', 'experience_admin')) redirect('/workspace')
   const sp = await searchParams
   const f = { ruleId: clean(sp.rule), trigger: TRIGGERS.includes(sp.trigger as never) ? sp.trigger : undefined, outcome: OUTCOMES.includes(sp.outcome ?? '') ? sp.outcome : undefined, event: EVENTS.some(([k]) => k === sp.event) ? sp.event : undefined, days: Number(sp.days) > 0 ? Math.min(Number(sp.days), 400) : 30 }
-  const e = await evidence(actor, f)
+  const [e, chain] = [await evidence(actor, f), await evidenceChain(actor, { days: f.days })]
+  const rep = chain.report
+  const pct = (n: number, d: number) => (d ? `${Math.round((n / d) * 100)}%` : '—')
   const reasonOf = (r: { reason: { reason?: string; evaluated?: { ruleId: string; eligible: boolean; reason: string; checks?: { test: string; pass: boolean }[] }[] } }, ruleId: string | null) => {
     const ev = r.reason?.evaluated?.find((x) => x.ruleId === ruleId)
     return { summary: r.reason?.reason ?? '', checks: ev?.checks ?? [], considered: r.reason?.evaluated?.length ?? 0, ineligible: (r.reason?.evaluated ?? []).filter((x) => !x.eligible).slice(0, 6) }
@@ -67,6 +69,29 @@ export default async function Evidence({ searchParams }: { searchParams: Promise
               </tr>) })}
           </tbody></table></div>}
           {e.rows.length > SHOW && <p className="xs dim" data-testid="evidence-truncated">Showing the latest {SHOW} of {e.rows.length} decisions. Narrow the filters to see older ones.</p>}
+        </section>
+        <section aria-labelledby="chain-h" className="stack" style={{ marginTop: 'var(--s-6)' }} data-testid="chain">
+          <div className="section-title"><h2 id="chain-h" className="section-h">Engagement to outcome</h2><span className="status st-warn" data-testid="association-label">Observed association, not causal attribution</span></div>
+          <p className="small muted" style={{ maxWidth: 760 }}>Each row follows one decision: the event that triggered it, the rule evaluation, whether the engagement was shown and used, then what happened on that journey afterwards: progression, a measured result and a verified result. Later events are not proof that the engagement caused them. Last {chain.days} days, your scope only.</p>
+          <dl className="evidence-totals chain-report" data-testid="chain-report">
+            {([['eligible', 'Eligible', rep.eligible, 'decisions where a rule was eligible and selected'], ['shown', 'Impressions', rep.shown, `eligible decisions shown at least once (${pct(rep.shown, rep.eligible)} of eligible; ${rep.impressions} impressions)`],
+              ['interacted', 'Interactions', rep.interacted, `shown decisions clicked or completed (${pct(rep.interacted, rep.shown)} of shown)`], ['dismissed', 'Dismissals', rep.dismissed, `shown decisions dismissed (${pct(rep.dismissed, rep.shown)} of shown)`],
+              ['completed', 'Completions', rep.completed, `shown decisions completed (${pct(rep.completed, rep.shown)} of shown)`], ['verified', 'Verified outcomes', rep.journeysVerified, `journeys with a shown engagement and a later verified result (${pct(rep.journeysVerified, rep.journeysShown)} of ${rep.journeysShown} journeys shown)`]] as const).map(([k, label, n, def]) =>
+              <div key={k} data-testid={`chain-${k}`} data-value={n}><dt>{label}</dt><dd className="num">{n}</dd><dd className="xs dim chain-def">{def}</dd></div>)}
+          </dl>
+          <p className="xs dim" data-testid="chain-denominators">Denominators: impressions over eligible decisions; interactions, dismissals and completions over shown decisions; verified outcomes over distinct journeys with a shown engagement ({rep.journeysProgressed} of them progressed, {rep.journeysMeasured} recorded a result afterwards).</p>
+          {chain.rows.length === 0 ? <p className="small muted" data-testid="chain-empty">No eligible decisions on journeys in your scope for this period.</p> :
+          <div className="panel table-wrap" tabIndex={0} role="region" aria-label="Engagement to outcome table"><table className="table evidence-table" data-testid="chain-table"><thead><tr><th>Event · rule</th><th>Journey</th><th>Engagement</th><th>Journey progression</th><th>Measured outcome</th><th>Verification</th></tr></thead><tbody>
+            {chain.rows.slice(0, SHOW).map((r) => (
+              <tr key={r.correlation_id} data-testid={`chain-${r.correlation_id}`} data-rule={r.rule_id} data-impressions={r.impressions} data-clicks={r.clicks} data-progression={r.progression.join(',')} data-measured={r.measured} data-verified={r.verified}>
+                <td data-label="Event · rule"><span className="mono xs">{r.trigger}</span><span className="xs dim" style={{ display: 'block' }}>{r.rule_id} v{r.rule_version} · {r.outcome} · {ago(r.at)}</span></td>
+                <td className="xs" data-label="Journey">{r.org_name ?? 'Shared journey'}<span className="dim" style={{ display: 'block' }}>{r.objective_key}</span></td>
+                <td className="xs" data-label="Engagement">{r.impressions ? `shown ${r.impressions}` : 'not shown'}{r.clicks ? ` · clicked ${r.clicks}` : ''}{r.dismissals ? ` · dismissed` : ''}{r.completions ? ` · completed` : ''}</td>
+                <td className="xs" data-label="Journey progression">{r.progression.length ? r.progression.map(eventLabel).join(' → ') : <span className="dim">none after</span>}</td>
+                <td className="xs num" data-label="Measured outcome">{r.measured ? `${r.measured} result${r.measured === 1 ? '' : 's'}` : <span className="dim">none after</span>}</td>
+                <td className="xs" data-label="Verification">{r.verified ? <Status s="ov_verified" /> : <span className="dim">not verified</span>}</td>
+              </tr>))}
+          </tbody></table></div>}
         </section>
         <section aria-labelledby="del-h" className="stack" style={{ marginTop: 'var(--s-6)' }}><h2 id="del-h" className="section-h">Channel deliveries</h2>
           {e.deliveries.length === 0 ? <p className="small muted">No deliveries in your scope.</p> :

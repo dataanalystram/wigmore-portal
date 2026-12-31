@@ -225,6 +225,83 @@ await t('Conversation (switch mode): form → conversation → form on one journ
   await s.ctx.close()
 })
 
+// ============ Item 2: outcome verification
+const outcomeOf = async (journeyId, like) => (await db.query(`SELECT id FROM portal.outcomes WHERE journey_id = $1 AND metric LIKE $2`, [journeyId, like])).rows[0]?.id
+const vstate = (page, oc) => page.locator(`[data-testid="outcome-readings-${oc}"]`).getAttribute('data-state')
+async function deliveryTab(page, journeyId) { await page.goto(`/workspace/journeys/${journeyId}?tab=delivery`); await page.waitForSelector('[data-testid="delivery"]') }
+async function clickAndRefresh(page, testId, oc, wantState) {
+  await page.click(`[data-testid="${testId}"]`)
+  await page.waitForFunction(([id, st]) => document.querySelector(`[data-testid="outcome-readings-${id}"]`)?.getAttribute('data-state') === st, [oc, wantState], { timeout: 15000 })
+}
+await t('Outcome verification: seeded history (returned v1, pending v2), self-reported vs verified readings, lower-is-better shown, customer cannot verify', async () => {
+  const tj = await jid('Tailspin Software', 'reduce-churn')
+  const grr = await outcomeOf(tj, 'Gross revenue retention'), hrs = await outcomeOf(tj, 'Hours on manual%')
+  const s = await as('theo'); await deliveryTab(s.page, tj)
+  expect(await vstate(s.page, grr) === 'verification_pending', 'GRR pending verification')
+  expect((await s.page.locator(`[data-testid="outcome-verification-status-${grr}"]`).textContent()) === 'Verification pending', 'status label')
+  expect((await s.page.locator(`[data-testid="outcome-self-reported-${grr}"]`).textContent()).includes('88.5%'), 'self-reported value is the latest version')
+  expect((await s.page.locator(`[data-testid="outcome-verified-${grr}"]`).textContent()).includes('Not verified yet'), 'nothing verified yet')
+  await s.page.click(`[data-testid="outcome-history-${grr}"] summary`)
+  expect(await s.page.locator(`[data-testid="outcome-v1-${grr}"] [data-decision="returned"]`).count() === 1, 'v1 return kept in the history with its reason')
+  expect(await s.page.locator(`[data-testid="outcome-review-${grr}"]`).count() === 0, 'the customer gets no verify controls')
+  expect(await s.page.locator(`[data-testid="outcome-readings-${hrs}"]`).getAttribute('data-direction') === 'decrease' && (await s.page.locator(`[data-testid="outcome-readings-${hrs}"]`).textContent()).includes('Lower is better'), 'lower-is-better metric labelled')
+  expect(await s.page.locator(`[data-testid="outcome-verified-${hrs}"]`).getAttribute('data-achievement') === 'exceeded', '6 h against an 8 h target: exceeded (lower is better)')
+  const api = await s.api(`/portal-api/outcomes/${grr}/verification`, { action: 'verify' })
+  expect(api.status() === 403, `customer verify via API → ${api.status()}`)
+  await axe(s.page, 'delivery outcome verification (customer)')
+  await shot(s.page, 'outcome-verification-customer', true)
+  await s.ctx.close()
+})
+
+await t('Outcome verification: approver verifies the pending result; outcome.verified event; partner and outsider cannot (404)', async () => {
+  const tj = await jid('Tailspin Software', 'reduce-churn')
+  const grr = await outcomeOf(tj, 'Gross revenue retention')
+  for (const who of ['pat', 'priya', 'cora']) { const o = await as(who); const r = await o.api(`/portal-api/outcomes/${grr}/verification`, { action: 'verify' }); expect(r.status() === 404, `${who} → ${r.status()} (want 404)`); await o.ctx.close() }
+  const s = await as('avery'); await deliveryTab(s.page, tj)
+  await s.page.waitForSelector(`[data-testid="outcome-review-${grr}"]`)
+  await axe(s.page, 'delivery outcome verification (approver)')
+  await shot(s.page, 'outcome-verification-approver', true)
+  await clickAndRefresh(s.page, `outcome-verify-btn-${grr}`, grr, 'verified')
+  expect((await s.page.locator(`[data-testid="outcome-verified-${grr}"]`).textContent()).includes('88.5%'), 'verified reading shown')
+  expect(await s.page.locator(`[data-testid="outcome-verified-${grr}"]`).getAttribute('data-achievement') === 'not_achieved', '88.5 % against 91 %: not at target yet')
+  expect(await count(`SELECT count(*)::int n FROM portal.journey_events WHERE event = 'outcome.verified' AND data->>'outcome' = $1`, [grr]) === 1, 'one outcome.verified event')
+  await s.ctx.close()
+})
+
+await t('Outcome verification: full cycle in the UI: record → evidence → request → return (reason required) → revise → verify; history kept; achieved vs exceeded', async () => {
+  const tj = await jid('Tailspin Software', 'reduce-churn')
+  const oc = await outcomeOf(tj, 'Days of warning%')
+  const th = await as('theo'); await deliveryTab(th.page, tj)
+  expect(await vstate(th.page, oc) === 'target_set', 'starts at target set')
+  await th.page.fill(`[data-testid="outcome-actual-${oc}"]`, '35'); await th.page.fill(`[data-testid="outcome-evidence-${oc}"]`, 'Risk alert log (demo data)')
+  await clickAndRefresh(th.page, `record-outcome-${oc}`, oc, 'result_recorded')
+  await th.page.fill(`[data-testid="outcome-reference-${oc}"]`, 'Alert log export, eight weeks (demo data)')
+  await clickAndRefresh(th.page, `outcome-submit-evidence-${oc}`, oc, 'evidence_submitted')
+  await clickAndRefresh(th.page, `outcome-request-verification-${oc}`, oc, 'verification_pending')
+  const av = await as('avery'); await deliveryTab(av.page, tj)
+  await av.page.click(`[data-testid="outcome-return-btn-${oc}"]`); await av.page.waitForSelector('.toast.err')
+  expect(await vstate(av.page, oc) === 'verification_pending', 'a return without a reason is refused')
+  await av.page.fill(`[data-testid="outcome-reason-${oc}"]`, 'The log counts test alerts; exclude them and resubmit.')
+  await clickAndRefresh(av.page, `outcome-return-btn-${oc}`, oc, 'returned')
+  await deliveryTab(th.page, tj)
+  expect((await th.page.locator(`[data-testid="outcome-returned-${oc}"]`).textContent()).includes('exclude them'), 'the customer sees why it was returned')
+  await th.page.fill(`[data-testid="outcome-actual-${oc}"]`, '30'); await th.page.fill(`[data-testid="outcome-evidence-${oc}"]`, 'Risk alert log without test alerts (demo data)')
+  await clickAndRefresh(th.page, `record-outcome-${oc}`, oc, 'result_recorded')
+  await th.page.fill(`[data-testid="outcome-reference-${oc}"]`, 'Filtered alert log export (demo data)')
+  await clickAndRefresh(th.page, `outcome-submit-evidence-${oc}`, oc, 'evidence_submitted')
+  await clickAndRefresh(th.page, `outcome-request-verification-${oc}`, oc, 'verification_pending')
+  await deliveryTab(av.page, tj)
+  await clickAndRefresh(av.page, `outcome-verify-btn-${oc}`, oc, 'verified')
+  expect(await av.page.locator(`[data-testid="outcome-verified-${oc}"]`).getAttribute('data-achievement') === 'achieved', '30 days against a 30-day target: achieved (not exceeded)')
+  await av.page.click(`[data-testid="outcome-history-${oc}"] summary`)
+  expect(await av.page.locator(`[data-testid="outcome-v1-${oc}"]`).count() === 1 && await av.page.locator(`[data-testid="outcome-v2-${oc}"]`).count() === 1, 'both versions in the history')
+  const v = (await db.query(`SELECT count(*) FILTER (WHERE kind = 'result')::int r, count(*) FILTER (WHERE kind = 'evidence')::int e FROM portal.outcome_versions WHERE outcome_id = $1`, [oc])).rows[0]
+  expect(v.r === 2 && v.e === 2, `two results and two evidence rows kept (${JSON.stringify(v)})`)
+  expect(await count(`SELECT count(*)::int n FROM portal.outcome_verifications WHERE outcome_id = $1`, [oc]) === 2, 'return and verification both kept')
+  await shot(av.page, 'outcome-verification-cycle', true)
+  await th.ctx.close(); await av.ctx.close()
+})
+
 // ============ console (always last)
 await t('Console: no page logged an error or an uncaught exception (expected 4xx resource lines counted separately)', async () => {
   const bad = consoleLog.filter((c) => !EXPECTED_4XX.test(c.text))

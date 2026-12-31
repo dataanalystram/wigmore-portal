@@ -136,6 +136,7 @@ jobs:
         run: |
           npx tsx --test --test-concurrency=1 scripts/db-test.ts
           npx tsx --test --test-concurrency=1 scripts/db-m10-test.ts
+          npx tsx --test --test-concurrency=1 scripts/db-m11-test.ts
       # Next.js build caches, one per build profile so the production build never reuses dev-persona output.
       - name: Restore Next.js build cache (production profile)
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
