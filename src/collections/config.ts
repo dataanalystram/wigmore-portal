@@ -1,4 +1,4 @@
-import type { CollectionConfig, Field } from 'payload'
+import { Forbidden, type CollectionBeforeOperationHook, type CollectionConfig, type Field } from 'payload'
 import { safeParse, v, type V } from '../lib/validate'
 import { adminField, hasRole, isAdmin, isEditorOrAdmin, publishedOrStaff, runtimeOrStaff } from '../access/payloadAccess'
 import { ALLOWED_ACTIONS, CHANNELS, PLACEMENTS, TRIGGERS } from '../engine/decision'
@@ -126,8 +126,22 @@ export const Packages = configCollection({
     { name: 'lines', type: 'array', fields: [{ name: 'activity', type: 'text', required: true }, { name: 'days', type: 'number', required: true, min: 0 }, { name: 'dayRateEur', type: 'number', required: true, min: 0 }] }],
 })
 
+/**
+ * No self-registration, not even the first user (security pass, docs/SECURITY-REVIEW.md F1). Payload's first-register
+ * (`POST /api/users/first-register`, the /admin/create-first-user form) creates a user with overrideAccess while the
+ * users table is empty, which bypasses `create: isAdmin` and the roles field access. On any deployment whose seed did not
+ * create the admin (SEED_ADMIN_PASSWORD unset: the CI test job, docker compose, README path B) anyone who reached /admin
+ * could make themselves an experience_admin. A user is now created only by a signed-in experience_admin, or by the seed
+ * (local API, context.seedAdmin).
+ */
+export const refuseUnauthenticatedUserCreate: CollectionBeforeOperationHook = ({ args, operation, req }) => {
+  if (operation === 'create' && !hasRole(req.user, 'experience_admin') && req.context?.seedAdmin !== true) throw new Forbidden(req.t)
+  return args
+}
+
 export const Users: CollectionConfig = {
   slug: 'users', auth: { tokenExpiration: 8 * 3600, maxLoginAttempts: 5, lockTime: 15 * 60 * 1000 },
+  hooks: { beforeOperation: [refuseUnauthenticatedUserCreate] },
   admin: { useAsTitle: 'email', group: 'Administration' },
   access: { read: ({ req }) => (hasRole(req.user, 'experience_admin') ? true : req.user ? { id: { equals: req.user.id } } : false), create: isAdmin, update: isAdmin, delete: isAdmin, admin: ({ req }) => hasRole(req.user, 'experience_admin', 'editor') },
   fields: [{ name: 'roles', type: 'select', hasMany: true, required: true, defaultValue: ['editor'], options: ['experience_admin', 'editor'], access: { update: adminField, create: adminField }, saveToJWT: true }],

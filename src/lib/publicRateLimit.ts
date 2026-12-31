@@ -3,12 +3,23 @@ import crypto from 'node:crypto'
  * Copied from the website (src/lib/publicRateLimit.ts): best-effort per-instance limiter. The client address is never
  * stored, only a salted hash. A global limit belongs at the edge (Requires Mark).
  */
-const hits = new Map<string, number[]>()
+const hits = new Map<string, { ts: number[]; max: number }>()
+export const MAX_KEYS = 5000
+/**
+ * Security pass F2: the map used to be cleared outright past 5000 keys, so a client that could mint many keys (many
+ * addresses behind a trusted proxy, or many accounts) reset every bucket, including the one it was being limited in.
+ * Now, past the cap, the least recently used buckets that are NOT at their limit are evicted first; a bucket at its
+ * limit is evicted only if every other bucket is too. Flooding new keys therefore never lifts an active limit.
+ */
 export function rateLimited(key: string, max = 5, windowMs = 10 * 60 * 1000, now = Date.now()): boolean {
-  const list = (hits.get(key) ?? []).filter((t) => now - t < windowMs)
+  const list = (hits.get(key)?.ts ?? []).filter((t) => now - t < windowMs)
   list.push(now)
-  hits.set(key, list)
-  if (hits.size > 5000) hits.clear()
+  hits.delete(key)
+  hits.set(key, { ts: list.slice(-(max + 1)), max })
+  if (hits.size > MAX_KEYS) {
+    for (const [k, e] of hits) { if (hits.size <= MAX_KEYS) break; if (k !== key && e.ts.length <= e.max) hits.delete(k) }
+    while (hits.size > MAX_KEYS) hits.delete(hits.keys().next().value as string)
+  }
   return list.length > max
 }
 

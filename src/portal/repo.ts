@@ -86,6 +86,7 @@ export async function saveAnswer(t: Tx, a: Actor, j: Journey, qid: string, ans: 
 }
 
 export async function revisions(t: Tx, journeyId: string, qid?: string) {
+  // nosemgrep: portal-sql-string-interpolation -- the interpolated text is a constant clause; the value is the $2 parameter
   return (await t.query(`SELECT r.qid, r.revision, r.state, r.value, r.changed_at, p.display_name AS by FROM portal.answer_revisions r LEFT JOIN portal.people_in_scope p ON p.id = r.changed_by
     WHERE r.journey_id = $1 ${qid ? 'AND r.qid = $2' : ''} ORDER BY r.changed_at DESC, r.revision DESC`, qid ? [journeyId, qid] : [journeyId])).rows
 }

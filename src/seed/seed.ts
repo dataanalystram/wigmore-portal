@@ -33,7 +33,7 @@ const adminEmail = process.env.SEED_ADMIN_EMAIL ?? 'ezra.quinn@example.test'
 const adminPw = process.env.SEED_ADMIN_PASSWORD
 if (adminPw) {
   const u = await payload.find({ collection: 'users', where: { email: { equals: adminEmail } }, limit: 1, overrideAccess: true })
-  if (!u.docs.length) await payload.create({ collection: 'users', data: { email: adminEmail, password: adminPw, roles: ['experience_admin'] } as never, overrideAccess: true })
+  if (!u.docs.length) await payload.create({ collection: 'users', data: { email: adminEmail, password: adminPw, roles: ['experience_admin'] } as never, overrideAccess: true, context: { seedAdmin: true } })
 }
 
 // ---------------- portal demo data (fictional) ----------------

@@ -153,6 +153,7 @@ export async function evidence(a: Actor, f: EvidenceFilters) {
     if (f.ruleId) { params.push(f.ruleId); where.push(`d.rule_id = $${params.length}`) }
     if (f.trigger) { params.push(f.trigger); where.push(`d.trigger = $${params.length}`) }
     if (f.outcome) { params.push(f.outcome); where.push(`d.outcome = $${params.length}`) }
+    // nosemgrep: portal-sql-string-interpolation -- every WHERE clause above is a constant with a $n placeholder; values are parameters
     const decisions = (await t.query(`SELECT d.correlation_id, d.trigger, d.rule_id, d.rule_version, d.outcome, d.reason, d.at, d.journey_id, j.stage AS journey_stage, j.objective_key, o.name AS org_name
       FROM portal.decision_logs d LEFT JOIN portal.journeys j ON j.id = d.journey_id LEFT JOIN portal.organizations o ON o.id = d.org_id
       WHERE ${where.join(' AND ')} ORDER BY d.at DESC, d.id DESC LIMIT 150`, params)).rows

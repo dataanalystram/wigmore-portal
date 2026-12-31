@@ -5,7 +5,9 @@ import { EncryptJWT, jwtDecrypt, type JWTPayload } from 'jose'
  * SameSite=Lax, Secure on https origins, 8 h absolute lifetime. Holds the identity subject and, for Keycloak, the
  * refresh token (never the access token). Roles and organisation access are re-resolved on every request.
  */
-export const SESSION_COOKIE = 'wp_session'
+/** On an https origin the cookie carries the __Host- prefix (Secure, Path=/, no Domain enforced by the browser). */
+export const sessionCookieName = (o = (process.env.PORTAL_ORIGIN ?? 'http://localhost:3000')) => (o.startsWith('https://') ? '__Host-wp_session' : 'wp_session')
+export const SESSION_COOKIE = sessionCookieName()
 export const SESSION_MAX_S = 8 * 3600
 export type SessionClaims = { sub: string; src: 'dev' | 'keycloak'; roles?: string[]; rt?: string; idt?: string; next?: number; started: number }
 

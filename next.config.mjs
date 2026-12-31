@@ -43,8 +43,11 @@ const nextConfig = {
         { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
         { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains' },
         { key: 'X-Frame-Options', value: 'DENY' },
-        { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=(), payment=()' },
+        { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), display-capture=()' },
         { key: 'Cross-Origin-Opener-Policy', value: 'same-origin' },
+        // Security pass: no other site may embed the portal's responses (scripts, JSON, images) as subresources.
+        { key: 'Cross-Origin-Resource-Policy', value: 'same-origin' },
+        { key: 'X-Permitted-Cross-Domain-Policies', value: 'none' },
       ] },
       { source: '/(admin|api)', headers: [{ key: 'Content-Security-Policy', value: ADMIN_CSP }] },
       { source: '/(admin|api)/:path*', headers: [{ key: 'Content-Security-Policy', value: ADMIN_CSP }] },

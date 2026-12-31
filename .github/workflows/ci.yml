@@ -39,6 +39,17 @@ jobs:
       - run: npm ci --ignore-scripts
       - name: Block high/critical advisories in production dependencies
         run: node scripts/audit-check.mjs
+      - name: Block high/critical advisories in ALL dependencies, dev and build tooling included
+        run: npm audit --audit-level=high
+      - name: Supply chain (lockfile integrity, registry existence of direct deps, actions pinned, permissions, no script injection)
+        run: node scripts/security/supply-chain-check.mjs
+      - name: SBOM (CycloneDX, from the lockfile)
+        run: |
+          npm sbom --sbom-format cyclonedx --package-lock-only > sbom.cdx.json
+          node -e "const b=require('./sbom.cdx.json'); if(b.bomFormat!=='CycloneDX'||!(b.components||[]).length) process.exit(1); console.log('SBOM: CycloneDX '+b.specVersion+', '+b.components.length+' components')"
+      - name: Upload SBOM
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with: { name: sbom-cyclonedx, path: sbom.cdx.json, if-no-files-found: error }
 
   static-analysis:
     runs-on: ubuntu-latest
@@ -47,7 +58,7 @@ jobs:
       - run: git config --global init.defaultBranch main # silences checkout's "hint: Using 'master'" notice
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - run: pipx run semgrep==1.183.0 scan --error --metrics=off --config p/typescript --config p/nextjs --config p/owasp-top-ten --config p/nodejs --config p/secrets --exclude src/migrations --exclude src/payload-types.ts --exclude .next
+      - run: pipx run semgrep==1.183.0 scan --error --metrics=off --config p/typescript --config p/nextjs --config p/owasp-top-ten --config p/nodejs --config p/secrets --config .semgrep/portal-security.yml --exclude src/migrations --exclude src/payload-types.ts --exclude .next
 
   migration-snapshot:
     # Payload's next `migrate:create` diffs the config against the newest *.json snapshot in src/migrations. If that
@@ -123,7 +134,7 @@ jobs:
       - name: Typecheck
         run: npx tsc --noEmit
       - name: Unit tests
-        run: npx tsx --test scripts/unit-test.ts scripts/unit-m10-test.ts scripts/unit-m11-test.ts
+        run: npx tsx --test scripts/unit-test.ts scripts/unit-m10-test.ts scripts/unit-m11-test.ts scripts/unit-security-test.ts
       - name: Contract tests for the integration boundaries (Keycloak, Axiom decisioning, Neo4j, LangGraph) against fakes
         run: npx tsx --test scripts/contract-test.ts
       - name: Guard tests (dev persona switcher impossible in production builds, sessions)
@@ -186,13 +197,16 @@ jobs:
           npx tsx src/seed/seed.ts > /dev/null; E2E_BROWSER=chromium node scripts/e2e-m10.mjs; RC3=$?
           # M11 suite (Chromium) on a fresh seed: conversational discovery, outcome verification, evidence chain, assigned actions.
           npx tsx src/seed/seed.ts > /dev/null; E2E_BROWSER=chromium node scripts/e2e-m11.mjs; RC4=$?
+          # Security pass: authorisation matrix (CSRF/transport on every mutating endpoint, cross-org IDOR on every id
+          # endpoint × every persona, role gates, pages × personas, Payload registration) on a fresh seed.
+          npx tsx src/seed/seed.ts > /dev/null; node scripts/security/authz-matrix.mjs; RC5=$?
           # Error states: stop the real database container and check the error boundary, then bring it back.
           PG=$(docker ps -q --filter "ancestor=postgres:17"); docker stop "$PG" > /dev/null
           node scripts/e2e-faults.mjs; RC2=$?
           docker start "$PG" > /dev/null; kill $P; pkill -f 'next start' || true; pkill -f 'next-server' || true
-          [ $RC -ne 0 ] || [ $RC2 -ne 0 ] || [ $RC3 -ne 0 ] || [ $RC4 -ne 0 ] && tail -n 80 /tmp/next-e2e.log
-          echo "e2e exit $RC, e2e-m10 (chromium) exit $RC3, e2e-m11 (chromium) exit $RC4, e2e-faults exit $RC2"
-          [ $RC -eq 0 ] && [ $RC2 -eq 0 ] && [ $RC3 -eq 0 ] && [ $RC4 -eq 0 ]
+          [ $RC -ne 0 ] || [ $RC2 -ne 0 ] || [ $RC3 -ne 0 ] || [ $RC4 -ne 0 ] || [ $RC5 -ne 0 ] && tail -n 80 /tmp/next-e2e.log
+          echo "e2e exit $RC, e2e-m10 (chromium) exit $RC3, e2e-m11 (chromium) exit $RC4, authz-matrix exit $RC5, e2e-faults exit $RC2"
+          [ $RC -eq 0 ] && [ $RC2 -eq 0 ] && [ $RC3 -eq 0 ] && [ $RC4 -eq 0 ] && [ $RC5 -eq 0 ]
       - name: Upload evidence (screenshots, e2e results; fictional data only)
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (Node 24; v4 ran on the deprecated Node 20)
@@ -206,6 +220,7 @@ jobs:
             test-results/e2e-m10-*.json
             test-results/e2e-m11-*.json
             test-results/interactions.json
+            test-results/authz-matrix.json
 
   e2e-admin:
     # M11 item 5: the real Payload admin UI in Chromium (scripts/e2e-admin.mjs). Its own job and database, so the
