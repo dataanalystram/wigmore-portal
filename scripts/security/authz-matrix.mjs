@@ -56,8 +56,8 @@ async function visible(persona) {
   const grants = (await db.query(`SELECT journey_id FROM portal.journey_grants WHERE principal_id = $1`, [pid])).rows.map((r) => r.journey_id)
   return { pid, orgs, grants }
 }
-async function foreignRow(table, v, extra = '') {
-  const r = await db.query(`SELECT t.id FROM portal.${table} t WHERE NOT (t.org_id = ANY($1::uuid[])) AND NOT (${table === 'journeys' ? 't.id' : 't.journey_id'} = ANY($2::uuid[])) ${extra} ORDER BY t.id LIMIT 1`, [v.orgs, v.grants])
+async function foreignRow(table, v, extra = '', params = []) {
+  const r = await db.query(`SELECT t.id FROM portal.${table} t WHERE NOT (t.org_id = ANY($1::uuid[])) AND NOT (${table === 'journeys' ? 't.id' : 't.journey_id'} = ANY($2::uuid[])) ${extra} ORDER BY t.id LIMIT 1`, [v.orgs, v.grants, ...params])
   return r.rows[0]?.id ?? null
 }
 const snapshot = async (table, id) => JSON.stringify((await db.query(`SELECT * FROM portal.${table} WHERE id = $1`, [id])).rows[0] ?? null)
@@ -124,20 +124,51 @@ const ID_ENDPOINTS = [
   { table: 'proposals', path: (id) => `/portal-api/proposals/${id}`, body: { action: 'withdraw' } },
   { table: 'engagements', path: (id) => `/portal-api/notices/${id}`, body: {}, notices: true },
 ]
+// Probe fixture: one fictional organisation with NO memberships or grants (so no persona can see it), holding one row of
+// every id-addressed table, copied from a seeded row with ids, organisation, journey, assignee/recipient and dedupe keys
+// replaced. The seed alone has no foreign row for some personas (an approver or a multi-org customer can see every
+// seeded organisation that holds outcomes/proposals; notices belong to their recipient), and an absent row is a FAILED
+// check, never a skip. Removed again at the end.
+const FIX = {}
+async function cloneRow(table, overrides) {
+  const src = (await db.query(`SELECT id FROM portal.${table} ORDER BY id LIMIT 1`)).rows[0]?.id
+  if (!src) return null
+  const r = await db.query(`INSERT INTO portal.${table} SELECT (jsonb_populate_record(NULL::portal.${table}, to_jsonb(s) || $1::jsonb)).* FROM portal.${table} s WHERE s.id = $2 RETURNING id`, [JSON.stringify({ id: randomUUID(), ...overrides }), src])
+  return r.rows[0].id
+}
+try {
+  FIX.principal = (await db.query(`INSERT INTO portal.principals (subject, display_name, email, kind, roles) VALUES ($1, 'Probe Nobody (fictional)', 'probe.nobody@example.test', 'external', '{customer}') RETURNING id`, [`probe:${randomUUID()}`])).rows[0].id
+  FIX.org = (await db.query(`INSERT INTO portal.organizations (name, kind, is_demo) VALUES ('Fabrikam Probe Ltd (fictional)', 'customer', true) RETURNING id`)).rows[0].id
+  FIX.journeys = await cloneRow('journeys', { org_id: FIX.org, created_by: FIX.principal })
+  const inJ = { org_id: FIX.org, journey_id: FIX.journeys }
+  FIX.milestones = await cloneRow('milestones', inJ)
+  FIX.outcomes = await cloneRow('outcomes', inJ)
+  FIX.proposals = await cloneRow('proposals', { ...inJ, created_by: FIX.principal })
+  FIX.assigned_actions = await cloneRow('assigned_actions', { ...inJ, assignee: FIX.principal, created_by: FIX.principal, subject_id: FIX.journeys, dedupe_key: `probe:${randomUUID()}` })
+  FIX.engagements = await cloneRow('engagements', { ...inJ, recipient: FIX.principal, channel: 'in_app', dedupe_key: `probe:${randomUUID()}` })
+} catch (e) { check(false, 'idor', `probe fixture could not be created: ${e.message}`) }
+const fixtureTables = ['journeys', 'milestones', 'outcomes', 'proposals', 'assigned_actions', 'engagements']
+check(fixtureTables.every((t) => FIX[t]), 'idor', `probe fixture: one foreign row in ${fixtureTables.map((t) => `${t}=${FIX[t] ? 'ok' : 'MISSING'}`).join(' ')}`)
+
 const cookies = { sam }
 for (const persona of PERSONAS) {
   cookies[persona] ??= await signIn(persona)
   const v = await visible(persona)
   for (const e of ID_ENDPOINTS) {
-    const fid = e.notices ? (await db.query(`SELECT id FROM portal.engagements WHERE recipient <> $1 AND channel = 'in_app' ORDER BY id LIMIT 1`, [v.pid])).rows[0]?.id : await foreignRow(e.table, v)
-    const label = `${persona} ${e.path('<id>')}`
-    if (!fid) { check(false, 'idor', `${label}: no foreign ${e.table} row in the seed to probe`); continue }
-    const before = await snapshot(e.table, fid)
-    const [f, rnd, junk] = [await req(e.path(fid), { method: 'POST', cookie: cookies[persona], body: e.body }), await req(e.path(randomUUID()), { method: 'POST', cookie: cookies[persona], body: e.body }), await req(e.path('not-a-uuid'), { method: 'POST', cookie: cookies[persona], body: e.body })]
-    check(f.status >= 400 && f.status !== 422, 'idor', `${label}: foreign id → ${f.status} (never 2xx)`)
-    check(f.status === rnd.status && f.text === rnd.text, 'idor', `${label}: foreign id and random id answer the same (${f.status} ${f.text.slice(0, 60)} | ${rnd.status} ${rnd.text.slice(0, 60)})`)
-    check(junk.status === rnd.status, 'idor', `${label}: non-UUID id → ${junk.status} like a random id (${rnd.status}), not a 500`)
-    check((await snapshot(e.table, fid)) === before, 'idor', `${label}: foreign ${e.table} row unchanged`)
+    const seeded = e.notices ? (await db.query(`SELECT id FROM portal.engagements WHERE recipient <> $1 AND channel = 'in_app' AND NOT (id = ANY($2::uuid[])) ORDER BY id LIMIT 1`, [v.pid, [FIX.engagements ?? randomUUID()]])).rows[0]?.id
+      : await foreignRow(e.table, v, `AND NOT (t.id = ANY($3::uuid[]))`, [FIX[e.table] ?? randomUUID()])
+    const probes = [['seeded', seeded], ['fixture', FIX[e.table]]].filter(([, id]) => id)
+    const label0 = `${persona} ${e.path('<id>')}`
+    if (!FIX[e.table]) { check(false, 'idor', `${label0}: no foreign ${e.table} row to probe (fixture missing)`); continue }
+    for (const [src, fid] of probes) {
+      const label = `${label0} [${src}]`
+      const before = await snapshot(e.table, fid)
+      const [f, rnd, junk] = [await req(e.path(fid), { method: 'POST', cookie: cookies[persona], body: e.body }), await req(e.path(randomUUID()), { method: 'POST', cookie: cookies[persona], body: e.body }), await req(e.path('not-a-uuid'), { method: 'POST', cookie: cookies[persona], body: e.body })]
+      check(f.status >= 400 && f.status !== 422, 'idor', `${label}: foreign id → ${f.status} (never 2xx)`)
+      check(f.status === rnd.status && f.text === rnd.text, 'idor', `${label}: foreign id and random id answer the same (${f.status} ${f.text.slice(0, 60)} | ${rnd.status} ${rnd.text.slice(0, 60)})`)
+      check(junk.status === rnd.status, 'idor', `${label}: non-UUID id → ${junk.status} like a random id (${rnd.status}), not a 500`)
+      check((await snapshot(e.table, fid)) === before, 'idor', `${label}: foreign ${e.table} row unchanged`)
+    }
   }
 }
 
@@ -202,5 +233,11 @@ for (const r of results) { byArea[r.area] ??= { pass: 0, fail: 0 }; byArea[r.are
 mkdirSync('test-results', { recursive: true })
 writeFileSync('test-results/authz-matrix.json', JSON.stringify({ at: new Date().toISOString(), base: BASE, byArea, results }, null, 2))
 console.log(`Authz matrix: ${results.length - failed.length} passed, ${failed.length} failed (${Object.entries(byArea).map(([k, x]) => `${k} ${x.pass}/${x.pass + x.fail}`).join(', ')})`)
+// Remove the probe fixture (journey cascade takes milestones, outcomes, proposals, actions, engagements).
+try {
+  if (FIX.journeys) await db.query('DELETE FROM portal.journeys WHERE id = $1', [FIX.journeys])
+  if (FIX.org) await db.query('DELETE FROM portal.organizations WHERE id = $1', [FIX.org])
+  if (FIX.principal) await db.query('DELETE FROM portal.principals WHERE id = $1', [FIX.principal])
+} catch (e) { console.log(`  note: probe fixture cleanup: ${e.message} (fresh seed follows in CI)`) }
 await db.end()
 process.exit(failed.length ? 1 : 0)
