@@ -1,4 +1,4 @@
-# Coverage matrix (M10)
+# Coverage matrix (M10, with M11 rows)
 
 One row per requirement: the ten M10 requirements with their sub-points (R1–R10), then the personalisation and
 engagement items from the master spec and the workshop (W1–W12). All evidence is from GitHub Actions on this repository;
@@ -15,18 +15,20 @@ Test suites and where their names come from: **unit** `scripts/unit-test.ts` + `
 9/9, WebKit core 9/9); **faults** `scripts/e2e-faults.mjs` (3/3). "core" marks an e2e-m10 test that also runs
 in Firefox and WebKit.
 
+**M11 freeze (31 Dec 2026):** run **52893907044** on commit `2fe656e` (branch `m11`, PR #2). 8 of 9 jobs succeeded; `e2e-xbrowser (webkit)` failed on one legacy test (Playwright WebKit page crash, see MILESTONES M11), so this is not a fully green run and PR #2 stays a draft. Jobs: `test` 163752462312 success, `e2e-admin` 163752463002 success, `compose-smoke` 163752462822 success, `e2e-xbrowser (firefox)` 163752462912 success, `e2e-xbrowser (webkit)` 163752462805 failure (34/35), `migration-snapshot` 163752462606 success, `static-analysis` 163752462871 success, `dependencies` 163752462670 success, `secrets-scan` 163752462825 success. M11 rows are in the M11 section below; rows R1.11, R7.5, R8.3, R8.4, W6 and W10 were updated with M11 evidence. A row is Done only with a CI run id.
+
 Final status values: **Done with CI evidence**, **Partial**, **Simulated by design**, **Requires Mark**, **Untested**.
 
 ## Counts
 
 | Final status | Rows |
 |---|---|
-| Done with CI evidence | 68 |
+| Done with CI evidence | 81 |
 | Partial | 4 |
-| Simulated by design | 5 |
-| Requires Mark | 4 |
-| Untested | 3 |
-| **Total** | **84** |
+| Simulated by design | 7 |
+| Requires Mark | 5 |
+| Untested | 7 |
+| **Total** | **104** |
 
 ## R1 Personalisation configuration
 
@@ -42,7 +44,7 @@ Final status values: **Done with CI evidence**, **Partial**, **Simulated by desi
 | R1.8 | Publication status and versioning | Payload drafts; `ruleVersion` increments on publish; disable/enable; roll back = previous version restored as a new version; decisions log rule id + version | `/internal/rules`, `src/portal/rulesAdmin.ts` | DB `rule versioning: publishing increments ruleVersion; drafts keep the published number`; e2e S8, `Rule console: disable → Disabled and rule stops selecting; enable restores …` | — | — | Done with CI evidence |
 | R1.9 | Frequency controls | `frequency` JSON: cap per window, cooldown, max impressions, suppress after dismiss; a capped rule falls through | `src/engine/decision.ts` | unit `frequency:` ×4; m10 `Engagement: … dismissal suppresses` (core), `Rule preview: … a dismissed banner is suppressed` (core) | — | frequency model added | Done with CI evidence |
 | R1.10 | Preview / simulation explaining why a rule matches or not | Simulator on synthetic context: every rule's eligibility gates and leaf conditions with the value seen; drafts optional | `src/components/RuleConsole.tsx`; screenshot `rule-preview-reasons` | m10 `Rule preview: consented interest matches with every condition shown; without consent … refused with the consent reason; a dismissed banner is suppressed` (Chromium, Firefox, WebKit); unit `preview:` ×2 | — | explanation per condition; preview names the rule (round 1) | Done with CI evidence |
-| R1.11 | Reuse Payload functionality | Payload drafts, versions, access, admin UI; the portal console only adds simulate, priority-as-draft, publish, disable, roll back | `/admin`, `/internal/rules` | crawl: `/admin` link resolves (m10 `Interaction crawl`) | An e2e flow that edits a rule in the Payload admin UI | — | Untested (admin UI editing); configuration model Done |
+| R1.11 | Reuse Payload functionality | Payload drafts, versions, access, admin UI; the portal console only adds simulate, priority-as-draft, publish, disable, roll back | `/admin`, `/internal/rules` | 52893907044 `e2e-admin` 16/16 (first green 52882615514): objective, question set with a branch, journey template, engagement template and rule configured in the Payload admin UI and live in the portal with no code change | — | M11 item 5 | Done with CI evidence |
 | R1.12 | Effective dates and owner (spec rule attributes) | `effectiveFrom`, `effectiveTo`, `owner` fields | `src/collections/config.ts` | unit `eligibility: drafts, disabled, dates, audience, frequency cap` | — | — | Done with CI evidence |
 
 ## R2 Personalised experiences
@@ -110,7 +112,7 @@ Final status values: **Done with CI evidence**, **Partial**, **Simulated by desi
 | R7.2 | Buttons, forms, navigation, permissions, configuration controls, workflows work | Crawl of 17 pages × 9 personas; access matrix; workflow runs | `docs/INTERACTION-INVENTORY.md` | m10 `Interaction crawl …` (every control named, every internal link resolves); e2e `Access matrix` ×2, `Navigation …`, Workflow ×4 | — | inventory | Done with CI evidence |
 | R7.3 | Identify incomplete, decorative, placeholder or nonfunctional interactions | Inventory classifies every control family | `docs/INTERACTION-INVENTORY.md` | 52858060005 `test` artifact `interactions.json` | — | **Correct** on the summary opened the saved position, not the named question: fixed (`?q=`), asserted in e2e `Runner controls …` | Done with CI evidence |
 | R7.4 | Distinguish intentionally simulated integrations from missing functionality | Inventory class "simulated-by-design" (dev sign-in, email preview, reminder sweep) | same | same | — | — | Done with CI evidence |
-| R7.5 | Payload admin screens | Real Payload admin | `/admin` | link only | Admin UI flow under its CSP | — | Untested |
+| R7.5 | Payload admin screens | Real Payload admin | `/admin` | 52893907044 `e2e-admin` 16/16 (first green 52882615514); admin CSP with self-hosted Monaco (DR-M11-5) | — | M11 item 5 | Done with CI evidence |
 
 ## R8 Design and accessibility
 
@@ -118,8 +120,8 @@ Final status values: **Done with CI evidence**, **Partial**, **Simulated by desi
 |---|---|---|---|---|---|---|---|
 | R8.1 | Visual review at desktop, tablet, mobile | Two screenshot rounds on CI artifacts | `docs/DESIGN-REVIEW.md` (M10); `docs/screenshots/m10/` | m10 `Responsive: engagement components, the evidence view and the rule preview at desktop, tablet and mobile` (no overflow, no clipped option, axe, tables fit, no repeated titles); e2e `Responsive × reduced motion` (15 screens × 3) | — | rounds 1 and 2 | Done with CI evidence |
 | R8.2 | Chromium | Full suites | — | e2e 35/35, m10 Chromium 14/14, faults 3/3 | — | — | Done with CI evidence |
-| R8.3 | Firefox | Playwright Firefox, core subset of e2e-m10 | `.github/workflows/ci.yml` | m10 Firefox core 9/9 | The 35 older e2e tests are Chromium only | cross-browser step | Done with CI evidence |
-| R8.4 | WebKit | Playwright WebKit on Linux (not Safari), core subset | same | m10 WebKit core 9/9, with 0 cancelled RSC prefetches reported by WebKit as "access control checks" errors, counted separately and listed in `e2e-m10-webkit-console.json` | Intermittent (0 in run 52855775438); two attempts to avoid it by waiting for idle moved it to the next page; documented as a WebKit difference, not a pass in real Safari | documented classification (WebKit only, that exact message only) | Partial |
+| R8.3 | Firefox | Playwright Firefox: the full legacy e2e suite and the e2e-m10 core subset | `.github/workflows/ci.yml` job `e2e-xbrowser (firefox)` | 52893907044 `e2e-xbrowser (firefox)`: legacy e2e 35/35, m10 core 9/9 | e2e-m10 full and e2e-m11 stay Chromium only | M11 item 8: own job per browser; fixes in MILESTONES M11 | Done with CI evidence |
+| R8.4 | WebKit | Playwright WebKit on Linux (NOT Safari): the full legacy e2e suite and the e2e-m10 core subset | job `e2e-xbrowser (webkit)` | 52893907044 `e2e-xbrowser (webkit)`: legacy e2e 34/35, m10 core 9/9; documented WebKit prefetch aborts counted separately: 0 in this run (0 other console errors) | Real Safari (R8.7, UNTESTED); the allowance means WebKit console results are not like-for-like with Chromium | same narrowly scoped allowance in scripts/e2e.mjs as in e2e-m10 (WebKit only, that exact message only, listed in e2e-webkit-console.json) | Partial |
 | R8.5 | Keyboard navigation | Skip link, focus ring, runner by keyboard, Enter/Escape on engagements, focus after dismissal | — | e2e `Keyboard only …`, `Keyboard: skip link …`; m10 `Engagement …` (core) | — | — | Done with CI evidence |
 | R8.6 | Automated accessibility | axe wcag2a/2aa/21aa, serious/critical fail; duplicate test ids fail | — | e2e (68 page states), m10 (every screen it captures) | — | — | Done with CI evidence |
 | R8.7 | Real Safari, real devices, screen reader | — | — | none | Manual passes | — | Untested |
@@ -159,10 +161,40 @@ Final status values: **Done with CI evidence**, **Partial**, **Simulated by desi
 | W3 | Draft → publish → roll back in Payload | Payload drafts + console | `/internal/rules` | e2e S8; DB `rule versioning …` | Two-person publish (DR-O3) | — | Done with CI evidence |
 | W4 | Seven-step decision flow: authorise, resolve context, eligibility, rank, select with fallback, deliver, log | `decide()` and the decision log | `src/engine/decision.ts` | unit `decide:` ×3, `ranking …`, `eligibility …`; DB `answers: … logs rule id + version` | — | — | Done with CI evidence |
 | W5 | Triggers: first visit, unfinished journey, answer saved, proposal drafted notifies the reviewer, milestone delayed | Seeded rules for each | `src/seed/config-data.ts` | e2e S1 (first visit), S2 (resume), S4 (delayed milestone), Workflow (approver notified once per submission); DB `answers: the Skilljar answer triggers …` | — | — | Done with CI evidence |
-| W6 | Trigger: outcome verified | `outcome_recorded` trigger and `outcome-evidence` card | — | e2e S4 (outcome evidence recorded) | Independent verification of an outcome (a consultant sign-off) is not modelled | — | Partial |
+| W6 | Trigger: outcome verified | Versioned outcome results with verification by a reviewer who recorded no version (db/portal/006) | `/workspace/journeys/<id>?tab=delivery` | 52893907044 `test`: db-m11 outcome verification ×5, e2e-m11 `Outcome verification` ×3 | Customer-side second signature (DR-M11-2) | M11 item 2 | Done with CI evidence |
 | W7 | Link outcome to data capture (DPO): every question has purpose, sensitivity, retention, ontology field, downstream decision | Question schema in Payload | `question-sets` | unit `summary: …`, `branching:` ×6 | Retention enforcement (DR-P2) | — | Done with CI evidence |
 | W8 | Protect every row and every table, not only Payload | RLS forced on all portal tables; Payload access functions | `ci/migrate-verified.sh` | `test`: migrate-verified (RLS forced on all portal tables); DB `rls:` ×7 | Keycloak itself (R10.1) | — | Done with CI evidence |
 | W9 | Employees get the same experience on behalf of a customer | Consultant delegation; AE desk | `/internal` | e2e S5, S6; m10 `Objectives × personas` (consultant, AE) | — | — | Done with CI evidence |
-| W10 | Discovery via forms, chat or agent over the same workflow | Forms and a deterministic free-text classifier | `AskBox.tsx` | unit `classifier: …`; e2e `Landing …` | Chat or agent entry (deliberately not built: R1.1 "not a chatbot") | — | Partial |
+| W10 | Discovery via forms, chat or agent over the same workflow | Form and a conversation over the same journey, questions and validation (`/workspace/chat`, `?mode=chat`) | `src/engine/conversation.ts`, `ChatDiscovery.tsx` | 52893907044 `test`: unit-m11 conversation tests, e2e-m11 `Conversation` ×4 (Chromium) | Free-text understanding by a model (DR-M11-1, Proposal); Firefox/WebKit not run on the conversation | M11 item 1 | Done with CI evidence |
 | W11 | Multichannel engagement configured in Payload | `engagement-templates` with channel and purpose | — | rows R5.1–R5.6 | Real email (DR-P4) | — | Done with CI evidence |
 | W12 | Extend the existing event tracking and cookie consent | Same `/track` contract and `wig_consent` format | `docs/WEBSITE-PERSONALISATION.md` | rows R3.1–R3.5 | Shared policy (DR-P1) | — | Done with CI evidence |
+
+## M11: conversation, outcome verification, evidence chain, workflows, admin UI, website demo, portability, cross-browser
+
+| # | Original requirement | Existing implementation | Supporting code / screen | Actual test evidence | Missing | Changes made | Final status |
+|---|---|---|---|---|---|---|---|
+| M11.1 | Conversational discovery over the same journey | Deterministic reply matching, confirm on ambiguity, same validateAnswer on client and server, switch form ↔ conversation | `/workspace/chat` | 52893907044 `test`: unit-m11, e2e-m11 `Conversation` ×4 | Language-model matching (DR-M11-1) | item 1; redundant "Saved:" bubble removed (item 10) | Done with CI evidence |
+| M11.2 | Outcome verification | Versioned results, return with a reason, verifier rules enforced by service and database trigger | `db/portal/006`, `OutcomeVerification.tsx` | 52893907044 `test`: db-m11 ×5, e2e-m11 ×3 | Customer-side owner (DR-M11-2) | item 2 | Done with CI evidence |
+| M11.3 | Engagement-to-outcome evidence chain | event → rule → shown → interaction → measured → verified per correlation, with denominators | `src/engine/evidence.ts`, `/internal/evidence` | 52893907044 `test`: db-m11 ×2, e2e-m11 `Evidence chain` | Causal attribution needs a holdout (DR-M11-3); the report says "observed association" | item 3 | Done with CI evidence |
+| M11.4 | Human workflows: assigned actions | Routed actions, assignee-only moves, append-only history, 403/404 rules | `db/portal/007`, `/workspace/actions` | 52893907044 `test`: db-m11 ×3, e2e-m11 `Assigned actions` ×3 | — | item 4 | Done with CI evidence |
+| M11.4a | Action routing and due dates | Demonstration routing from memberships with fixed offsets, labelled on screen | DR-M11-4 | routing asserted in db-m11 | Team queues and SLAs (Requires Mark) | — | Simulated by design |
+| M11.5 | Real Payload admin UI configures a new experience | Admin UI flow (16 checks) incl. invalid config refused, publish, versions, restore | `scripts/e2e-admin.mjs` | 52893907044 `e2e-admin` 16/16 | Firefox/WebKit admin; real admin SSO (DR-A3) | item 5; stale expected error toast closed before the success screenshot (item 10) | Done with CI evidence |
+| M11.6 | Website personalisation across site and portal | Local demo `/demo/website` with the same consent cookie and /track contract | DR-M11-6 | 52893907044 `test`: e2e-m11 `Website demo` ×4 | The real public website (DR-P1, DR-M11-6) | item 6 | Simulated by design |
+| M11.7 | Docker Compose portability (Postgres 17 + app) | `docker-compose.yml`, `Dockerfile` (node user), secrets required from a gitignored `.env`, settings from `.env.example` | CI job `compose-smoke` | 52893907044 `compose-smoke`: build, both health checks, migrations 7/7 + seed in the container; / 200; /workspace 200 carrying the redirect to /sign-in?next=/workspace (meta refresh + NEXT_REDIRECT 307) and no workspace content; /sign-in 200 with personas; /admin 200 carrying the redirect to /admin/login; /admin/login 200; torn down | Production image, TLS, real reverse proxy | item 7 | Done with CI evidence |
+| M11.8a | Legacy e2e suite on Firefox | Matrix job `e2e-xbrowser (firefox)` | `scripts/e2e.mjs` `E2E_BROWSER` | 52893907044 `e2e-xbrowser (firefox)`: legacy 35/35, core 9/9 | — | item 8 (fixes in MILESTONES M11) | Done with CI evidence |
+| M11.8b | Legacy e2e suite on WebKit (Playwright WebKit on Linux, not Safari) | Matrix job `e2e-xbrowser (webkit)` | same | 52893907044 `e2e-xbrowser (webkit)`: legacy 34/35, core 9/9 | `Runner controls` fails: the WebKit page process crashes on the first full navigation (to the journey page) after a reload of the discovery runner, in four runs (52889131548, 52890430573, 52892506323, 52893907044); real Safari UNTESTED | item 8; stopped after two failed fixes (rule) | Partial |
+| M11.9 | Decision register in four tiers | Tiers 1–4, status labels, one-page Decisions for Mark (tiers 1–3) | `docs/DECISION-REGISTER.md` | — | The decisions themselves | item 9 | Requires Mark |
+| M11.10 | UI nits | No "Saved:" bubble in the conversation; admin success screenshot without the stale error toast; meter target label under its mark; history time kept on its line; phone rule-card action alignment | `ChatDiscovery.tsx`, `ui.tsx`, `portal.css`, `scripts/e2e-admin.mjs` | 52893907044 `test` (e2e 35/35, e2e-m11 16/16, screenshots in artifact `evidence`) and `e2e-admin` 16/16 | History-wrap and phone-alignment nits checked by screenshot only | item 10 | Done with CI evidence |
+| M11.10a | Freeze: one fully green run, PR ready for review | Not reached: the WebKit job fails on one test (M11.8b) | PR #2 (still draft) | 52893907044: 8 of 9 jobs green | A fully green run | item 10 | Partial |
+| M11.11 | DB test counting corrected | DB test files no longer call process.exit(0) in after(), which hid each file's last test | scripts/db-*-test.ts | 52893907044 `test`: DB 44/44 (db 26/26, db-m10 8/8, db-m11 10/10) | — | M10 "DB 32/32" was 32 reported of 34 defined | Done with CI evidence |
+
+## UNTESTED at the M11 freeze (kept honest; none of these is claimed)
+
+| # | Not tested | What exists instead | Decision / row | Final status |
+|---|---|---|---|---|
+| U1 | Real Keycloak sign-in | OIDC adapter tested against a local JWKS (contract tests); dev personas otherwise | DR-A1 | Untested |
+| U2 | Real reverse proxy / TLS in front of the app | Headers and CSP checked on `next start` directly; compose publishes port 3000 without TLS | DR-O1 | Untested |
+| U3 | Real email delivery | Email is a preview adapter; nothing is sent | DR-P4 | Untested |
+| U4 | Real Safari and real devices | Only Playwright WebKit on Linux, which is not Safari; no iOS/macOS device runs | R8.7 | Untested |
+| U5 | Screen reader | axe and keyboard checks only; no VoiceOver/NVDA/JAWS pass | R8.7 | Untested |
+| U6 | File uploads | Evidence is a text reference; no upload path exists or is tested | — | Untested |

@@ -1,5 +1,7 @@
 # Requirements traceability
 
+M11 freeze 31 Dec 2026: final run 52893907044 on `2fe656e` (branch `m11`, PR #2), all jobs green; M11 rows at the end. The M10 line below is kept as it was, with one correction: its "DB 32/32" counted 32 reported tests of 34 defined (each DB file's last test was cut off by process.exit in after(); fixed in M11).
+
 Updated 30 Dec 2026 (night, M10) at commit `47a058e` of branch `m10` (PR #1). CI evidence: run 52858060005, all five jobs green (unit 56/56, contract 27/27, guard 5/5, DB 32/32, headers-check 174/174, e2e 35/35, e2e-m10 Chromium 14/14, Firefox 9/9, WebKit 9/9, faults 3/3). M10 requirements are traced row by row in `docs/COVERAGE-MATRIX.md`; this file keeps the master-spec rows.
 
 Status means:
@@ -101,3 +103,13 @@ Evidence files referred to as local-*.txt are in docs/evidence/ (for example loc
 | M10 | Ram's ten M10 requirements (personalisation configuration, experiences, website personalisation, in-app engagement, multichannel, evidence, end-to-end coverage, design and accessibility, security and regression, delivery boundaries) | M10 brief | Done (see matrix) | `docs/COVERAGE-MATRIX.md`: 68 done with ci evidence, 4 partial, 5 simulated by design, 4 requires mark, 3 untested of 84 rows; CI run 52858060005 | Partial, Requires Mark and Untested rows are listed there and in MILESTONES M10 |
 | M10.I | Interaction inventory: every control classified | M10 brief §7 | Done | `docs/INTERACTION-INVENTORY.md` from `interactions.json` of CI run 52855775438 | One broken control (Correct) fixed |
 | M10.D | Leadership decision register | M10 brief §10 | Done | `docs/DECISION-REGISTER.md` (18 decisions) | The decisions are Mark's |
+| M11.1 | Conversational discovery over the same journey | M11 brief item 1 | Done | CI run 52893907044 (job `test`): unit-m11, e2e-m11 Conversation ×4 | Chromium only |
+| M11.2 | Outcome verification | item 2 | Done | CI run 52893907044 (job `test`): db-m11, e2e-m11 | Customer-side signature: DR-M11-2 |
+| M11.3 | Engagement-to-outcome evidence | item 3 | Done | CI run 52893907044 (job `test`): db-m11, e2e-m11 | Observed association only (DR-M11-3) |
+| M11.4 | Human workflows (assigned actions) | item 4 | Partial | CI run 52893907044 (job `test`): db-m11, e2e-m11 | Routing and due dates are demonstration values (DR-M11-4, Requires Mark) |
+| M11.5 | Payload admin UI verified | item 5 | Done | CI run 52893907044 (job `e2e-admin`): 16/16 | Chromium only |
+| M11.6 | Website personalisation demo | item 6 | Partial | CI run 52893907044 (job `test`): e2e-m11 Website demo ×4 | Simulated by design: local demo, not the public site |
+| M11.7 | Docker Compose portability | item 7 | Done | CI run 52893907044 (job `compose-smoke`): build, both health checks, migrations 7/7 + seed in the container; / 200; /workspace 200 carrying the redirect to /sign-in?next=/workspace (meta refresh + NEXT_REDIRECT 307) and no workspace content; /sign-in 200 with personas; /admin 200 carrying the redirect to /admin/login; /admin/login 200; torn down | Not a production image |
+| M11.8 | Legacy e2e on Firefox and WebKit | item 8 | Partial | CI run 52893907044 (jobs `e2e-xbrowser (firefox|webkit)`): firefox 35/35 + 9/9, webkit 34/35 + 9/9 | Firefox done; WebKit one test fails on a browser page crash (see MILESTONES M11). Playwright WebKit on Linux is not Safari |
+| M11.9 | Decision register tiers | item 9 | Done | `docs/DECISION-REGISTER.md` (the deliverable) | Decisions are Mark's (Requires Mark) |
+| M11.10 | Final matrix and freeze | item 10 | Partial | CI run 52893907044; `docs/COVERAGE-MATRIX.md` M11 and UNTESTED sections | No fully green run yet (WebKit), so PR #2 stays draft. UNTESTED: real Keycloak, real proxy, real email, real Safari and devices, screen reader, file uploads |

@@ -280,7 +280,7 @@ guard 5/5, DB as `portal_app` 32/32 (25 + 7), portal migrations 5/5 recorded, he
 production build `/auth/dev` 404/404 with no persona markup, e2e Chromium 35/35 (axe pages 68, id/test-id pages 68),
 e2e-m10 Chromium full 14/14, e2e-faults 3/3, e2e-m10 Firefox core 9/9, e2e-m10 WebKit core 9/9. M11 branches from here.
 
-## M11: Conversational discovery, outcome verification, engagement-to-outcome evidence, human workflows, admin UI verification, website demo: items 1–6 green in CI (run 52882615514)
+## M11: Conversational discovery, outcome verification, engagement-to-outcome evidence, human workflows, admin UI verification, website demo: items 1–6 green in CI (run 52882615514); items 7–10 in run 52893907044 (8 of 9 jobs green, WebKit open)
 
 Branch `m11`, PR #2. Items 7–10 (docker compose in CI, the 35 older e2e tests in Firefox and WebKit, the
 decision-register consolidation, the final matrix and freeze) are recorded in "M11 items 7–10" at the end of this section.
@@ -383,7 +383,16 @@ fixed:
 - Browser-specific allowance (WebKit only, the exact message only, identical to e2e-m10's): a Next.js RSC prefetch
   cancelled by navigation is reported by WebKit as an uncaught "… due to access control checks." error. Counted and
   listed in `test-results/e2e-webkit-console.json`, never dropped silently.
-{XB_RESULT}
+- **Open (stopped, per the two-failed-fixes rule): one WebKit crash.** `Runner controls` fails in WebKit only: the page
+  process crashes ("Page crashed") on the first full navigation to the journey page after the discovery runner was
+  reloaded (URL trail recorded by the suite: `/explore/improve-education` → `…/discover` ×3, then `goto
+  /workspace/journeys/<id>`). Same test, same step in runs 52889131548, 52890430573, 52892506323 and 52893907044. Two
+  fixes did not change it (settling prefetches before the goto; waiting for hydration), so it is reported, not patched
+  further. Untested hypothesis for the next pass: the portal's cross-document view transitions (`@view-transition {
+  navigation: auto }` in `portal.css`) in Playwright's WebKit 26 build on Linux. It is not counted as a pass anywhere.
+- Per browser (run 52893907044): Firefox job 163752462912 legacy e2e **35/35**, e2e-m10 core **9/9**, console 0 errors;
+  WebKit job 163752462805 legacy e2e **34/35** (the crash above), e2e-m10 core **9/9**, console 2 expected 4xx lines, 0
+  documented prefetch aborts, 0 other.
 
 **Item 9: decision register.** `docs/DECISION-REGISTER.md` now groups all 24 decisions (18 from M10, DR-M11-1..6) into
 four tiers (blocking prototype completion; blocking real customer use; blocking production deployment; optional
@@ -399,5 +408,15 @@ stray red toast behind the admin success toast was the real, expected error toas
 the outcome meter's "Target" label sits under the target mark when the result is beyond target; the history rail keeps
 the time on its line; on phones the first ghost action of a rule card lines up with the labels above it.
 
-{FINAL}
+**CI (run 52893907044 on `2fe656e`, pull_request): 8 of 9 jobs succeeded; not a fully green run.** test 163752462312:
+unit 73/73, contract 27/27, guard 5/5, migrations 2 Payload + 7 portal recorded, DB as `portal_app` 44/44 (26 + 8 + 10),
+headers/CSP 174 passed 0 failed, production `/auth/dev` 404/404 with no persona markup, e2e Chromium 35/35 (axe 68
+pages), e2e-m10 Chromium full 14/14, e2e-m11 Chromium 16/16, e2e-faults 3/3. e2e-admin 163752463002: 16/16, self-hosted
+Monaco loader 200. compose-smoke 163752462822: success (statuses above). e2e-xbrowser (firefox) 163752462912: success;
+e2e-xbrowser (webkit) 163752462805: failure (34/35). migration-snapshot, static-analysis, dependencies and secrets-scan
+succeeded. PR #2 stays a **draft**: the freeze needs one fully green run, which the WebKit crash blocks. Nothing was
+merged or deployed.
+
+**UNTESTED at the freeze:** real Keycloak sign-in; a real reverse proxy/TLS in front of the app; real email delivery;
+real Safari and real devices (Playwright WebKit on Linux is not Safari); a screen reader; file uploads.
 
