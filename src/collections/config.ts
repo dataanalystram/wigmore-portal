@@ -31,7 +31,9 @@ const key: Field = { name: 'key', type: 'text', required: true, unique: true, in
 const ontologyRef: Field = { name: 'ontologyRef', type: 'text', admin: { position: 'sidebar', description: 'Reference to the Axiom ontology concept. Placeholder until the ontology owner confirms names (Requires Mark).' } }
 const owner: Field = { name: 'owner', type: 'text', admin: { position: 'sidebar' } }
 const configCollection = (c: Omit<CollectionConfig, 'versions' | 'access'> & { access?: CollectionConfig['access'] }): CollectionConfig => ({
-  versions: { drafts: true, maxPerDoc: 50 },
+  // validate: drafts are validated too, so an invalid condition or action is refused on Save draft, not only on publish
+  // (a draft is simulated in the rule console, so it must be well formed). M11 item 5.
+  versions: { drafts: { validate: true }, maxPerDoc: 50 },
   access: { read: publishedOrStaff, create: isAdmin, update: isAdmin, delete: isAdmin, readVersions: isAdmin, ...c.access },
   ...c, admin: { group: 'Experience', ...c.admin },
 })

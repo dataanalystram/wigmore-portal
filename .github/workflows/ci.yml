@@ -220,3 +220,66 @@ jobs:
             test-results/e2e-m10-*.json
             test-results/e2e-m11-*.json
             test-results/interactions.json
+
+  e2e-admin:
+    # M11 item 5: the real Payload admin UI in Chromium (scripts/e2e-admin.mjs). Its own job and database, so the
+    # objective, rule and templates it creates through the admin never reach the other suites' fixtures.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_USER: ci, POSTGRES_PASSWORD: ci, POSTGRES_DB: wp_admin, POSTGRES_INITDB_ARGS: '--auth-local=scram-sha-256 --auth-host=scram-sha-256' }
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U ci" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URI: postgres://ci:ci@localhost:5432/wp_admin
+      PORTAL_ORIGIN: http://localhost:3000
+      NEXT_TELEMETRY_DISABLED: '1'
+      SEED_ADMIN_EMAIL: ezra.quinn@example.test
+    steps:
+      - run: git config --global init.defaultBranch main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Per-run throwaway secrets, including the seeded Payload admin password (never real ones)
+        run: |
+          PS=$(openssl rand -hex 32); SK=$(openssl rand -hex 32); AP=$(openssl rand -hex 16); AD=$(openssl rand -hex 16)
+          echo "::add-mask::$PS"; echo "::add-mask::$SK"; echo "::add-mask::$AP"; echo "::add-mask::$AD"
+          echo "PAYLOAD_SECRET=$PS" >> "$GITHUB_ENV"; echo "PORTAL_SESSION_KEY=$SK" >> "$GITHUB_ENV"; echo "SEED_ADMIN_PASSWORD=$AD" >> "$GITHUB_ENV"
+          echo "PORTAL_APP_PASSWORD=$AP" >> "$GITHUB_ENV"; echo "PORTAL_DATABASE_URI=postgres://portal_app:$AP@localhost:5432/wp_admin" >> "$GITHUB_ENV"
+      - name: Admin import map
+        run: npx payload generate:importmap
+      - name: Self-hosted Monaco present (admin JSON editors; CSP stays script-src 'self')
+        run: test -f public/vendor/monaco/vs/loader.js && grep -q MonacoLocal 'src/app/(payload)/admin/importMap.js'
+      - name: Migrations and seed (fictional demo data, seeded Payload admin)
+        run: bash ci/migrate-verified.sh && npx tsx src/seed/seed.ts
+      - name: Restore Next.js build cache (e2e profile)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: .next/cache, key: 'next-e2e-${{ hashFiles(''package-lock.json'') }}-${{ github.run_id }}', restore-keys: 'next-e2e-${{ hashFiles(''package-lock.json'') }}-' }
+      - name: E2E build (development persona profile, local only)
+        run: PORTAL_DEV_PERSONAS=enabled PORTAL_ENV=ci npx next build
+      - name: Playwright browser
+        run: npx playwright install --with-deps chromium
+      - name: e2e-admin (Chromium) - Payload admin UI configures a new experience; the portal shows it with no code change
+        run: |
+          PORTAL_DEV_PERSONAS=enabled PORTAL_ENV=ci npx next start -p 3000 > /tmp/next-admin.log 2>&1 & P=$!
+          for i in $(seq 1 60); do curl -sf -o /dev/null http://localhost:3000/ && break; sleep 2; done
+          curl -s http://localhost:3000/sign-in | grep -q 'persona-list' || { echo "::error::e2e server is not the dev-persona build"; tail -n 40 /tmp/next-admin.log; exit 1; }
+          code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/vendor/monaco/vs/loader.js); echo "self-hosted Monaco loader: HTTP $code"; [ "$code" = "200" ] || exit 1
+          set +e; node scripts/e2e-admin.mjs; RC=$?
+          kill $P; pkill -f 'next start' || true; pkill -f 'next-server' || true
+          [ $RC -eq 0 ] || tail -n 80 /tmp/next-admin.log
+          echo "e2e-admin (chromium) exit $RC"; exit $RC
+      - name: Upload evidence (admin screenshots, results; fictional data only)
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: evidence-admin
+          if-no-files-found: ignore
+          path: |
+            screenshots/m11/admin/
+            test-results/e2e-admin-*.json
