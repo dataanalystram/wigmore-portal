@@ -7,6 +7,7 @@
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
 import pg from 'pg'
+import { appPool } from '../src/db/pool'
 import { resolvePrincipal, withActor } from '../src/db/withActor'
 import * as svc from '../src/portal/services'
 import { HttpError } from '../src/portal/services'
@@ -33,7 +34,9 @@ before(async () => {
   ids.grr = (await owner.query(`SELECT id FROM portal.outcomes WHERE journey_id = $1 AND metric = 'Gross revenue retention'`, [ids.theo])).rows[0].id
   ids.hrs = (await owner.query(`SELECT id FROM portal.outcomes WHERE journey_id = $1 AND metric LIKE 'Hours on manual%'`, [ids.theo])).rows[0].id
 })
-after(async () => { await owner.end(); process.exit(0) })
+// No process.exit() here: exiting in after() cut off the report of each file's LAST test (CI showed 25/26, 7/8, 9/10).
+// Closing the pools lets the process end on its own; an unref'd timer only ends a stuck process, keeping the runner's exit code.
+after(async () => { await owner.end(); await appPool().end().catch(() => {}); setTimeout(() => process.exit(process.exitCode ?? 0), 5000).unref() })
 
 // ---------------------------------------------------------------- item 2: outcome verification
 test('outcome verification: seeded history is kept per version (returned v1 with reason, pending v2) and readings come from versions', async () => {
@@ -183,11 +186,17 @@ test('assigned actions: negative permissions: customer, other reviewer, partner,
   const jSam = await j('Contoso Analytics', 'improve-education')
   const help = (await owner.query(`SELECT id FROM portal.assigned_actions WHERE kind = 'help_request' AND journey_id = $1 AND status = 'open' LIMIT 1`, [jSam])).rows[0]?.id
     ?? (await owner.query(`SELECT id FROM portal.assigned_actions WHERE kind = 'help_request' AND journey_id = $1 LIMIT 1`, [jSam])).rows[0].id
+  const denials = async (who: string) => (await owner.query(`SELECT count(*)::int n FROM portal.audit_events WHERE actor = $1 AND resource = 'assigned_action' AND resource_id = $2 AND result = 'denied'`, [actors[who].principalId, help])).rows[0].n as number
+  const before0 = { sam: await denials('sam'), priya: await denials('priya') }
   assert.equal(await status(acts.moveAction(actors.sam, help, { move: 'complete' })), 403, 'the customer is not the assignee')
   assert.equal(await status(acts.moveAction(actors.avery, help, { move: 'complete' })), 403, 'another internal person is not the assignee')
   assert.equal(await status(acts.moveAction(actors.pat, help, { move: 'complete' })), 404, 'partner: not visible')
   assert.equal(await status(acts.moveAction(actors.priya, help, { move: 'complete' })), 404, 'other organisation: not visible')
   assert.equal(await status(acts.moveAction(actors.avery, cr.id, { move: 'complete' })), 409, 'a commercial review completes with its review, not by hand')
+  // Denials survive the rollback of the transaction that refused them (repo.tx writes them again afterwards).
+  assert.equal(await denials('sam'), before0.sam + 1, 'the customer’s 403 is audited')
+  assert.equal(await denials('priya'), before0.priya + 1, 'the outsider’s 404 is audited (ids only, no org)')
+  assert.equal((await owner.query(`SELECT count(*)::int n FROM portal.audit_events WHERE actor = $1 AND resource_id = $2 AND result = 'denied' AND org_id IS NOT NULL`, [actors.priya.principalId, help])).rows[0].n, 0, 'an out-of-scope denial records no organisation')
   assert.deepEqual(await acts.listActions(actors.pat), [], 'a partner holds no organisation scope')
   assert.equal(await status(acts.listActions(actors.ezra)), 403)
   // Direct SQL as portal_app.

@@ -56,13 +56,21 @@ export async function listActions(a: Actor) {
   })
 }
 
-/** The assignee responds, asks the customer for a correction, or completes. Audited; the database re-checks the assignee. */
+/**
+ * The assignee responds, asks the customer for a correction, or completes. Audited; the database re-checks the assignee.
+ * The row is read first WITHOUT a lock: FOR UPDATE applies the UPDATE policy (assignee only), which would hide a row the
+ * actor can see but may not move and turn a 403 into a 404. A row outside the actor's scope stays a 404 (no existence leak).
+ * Only a permitted move then locks the row and re-checks it.
+ */
 export async function moveAction(a: Actor, id: string, input: { move: ActionMove; note?: string }) {
   return repo.tx(a, async (t) => {
-    const x = UUID.test(id) ? (await t.query('SELECT * FROM portal.assigned_actions WHERE id = $1 FOR UPDATE', [id])).rows[0] : null
-    if (!x) { await repo.audit(t, a, input.move, 'assigned_action', UUID.test(id) ? id : null, 'denied'); throw new HttpError(404, 'This item is not available to you.') }
-    const m = actionMove({ kind: x.kind, status: x.status, isAssignee: x.assignee === a.principalId }, input.move, input.note)
-    if (!m.ok) { await repo.audit(t, a, input.move, 'assigned_action', x.id, 'denied', x.org_id); throw new HttpError(m.status, m.error) }
+    const seen = UUID.test(id) ? (await t.query('SELECT * FROM portal.assigned_actions WHERE id = $1', [id])).rows[0] : null
+    if (!seen) { await repo.audit(t, a, input.move, 'assigned_action', UUID.test(id) ? id : null, 'denied'); throw new HttpError(404, 'This item is not available to you.') }
+    const pre = actionMove({ kind: seen.kind, status: seen.status, isAssignee: seen.assignee === a.principalId }, input.move, input.note)
+    if (!pre.ok) { await repo.audit(t, a, input.move, 'assigned_action', seen.id, 'denied', seen.org_id); throw new HttpError(pre.status, pre.error) }
+    const x = (await t.query('SELECT * FROM portal.assigned_actions WHERE id = $1 FOR UPDATE', [seen.id])).rows[0]
+    const m = x ? actionMove({ kind: x.kind, status: x.status, isAssignee: x.assignee === a.principalId }, input.move, input.note) : { ok: false as const, status: 409, error: 'This item changed; reload and try again.' }
+    if (!m.ok) { await repo.audit(t, a, input.move, 'assigned_action', seen.id, 'denied', seen.org_id); throw new HttpError(m.status, m.error) }
     const note = input.note?.trim().slice(0, 1000) || null
     await t.query(`INSERT INTO portal.assigned_action_history (action_id, org_id, journey_id, from_status, to_status, note, actor) VALUES ($1,$2,$3,$4,$5,$6,$7)`, [x.id, x.org_id, x.journey_id, x.status, m.to, note, a.principalId])
     await t.query(`UPDATE portal.assigned_actions SET status = $2, updated_at = now() WHERE id = $1`, [x.id, m.to])

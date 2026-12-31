@@ -7,6 +7,7 @@
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
 import pg from 'pg'
+import { appPool } from '../src/db/pool'
 import { resolvePrincipal } from '../src/db/withActor'
 import * as svc from '../src/portal/services'
 import * as eng from '../src/portal/engagement'
@@ -32,7 +33,9 @@ before(async () => {
   ids.theo = await j('Tailspin Software', 'reduce-churn')
   ids.mara = await j('Fabrikam Health', 'migrate-platform')
 })
-after(async () => { await owner.end(); process.exit(0) })
+// No process.exit() here: exiting in after() cut off the report of each file's LAST test (CI showed 25/26, 7/8, 9/10).
+// Closing the pools lets the process end on its own; an unref'd timer only ends a stuck process, keeping the runner's exit code.
+after(async () => { await owner.end(); await appPool().end().catch(() => {}); setTimeout(() => process.exit(process.exitCode ?? 0), 5000).unref() })
 
 test('engagement: each persona overview selects in-app engagements by rule and records one impression per shown engagement with its correlation id', async () => {
   const before = (await owner.query(`SELECT count(*)::int n FROM portal.journey_events WHERE event = 'engagement_impression' AND actor = $1`, [actors.sam.principalId])).rows[0].n
