@@ -231,3 +231,13 @@ test('pilot metrics: computed from timestamps only (no assumed baselines)', asyn
   const m = await withActor({ principalId: actors.cora.principalId, orgIds: actors.cora.orgIds, journeyIds: [] }, (t) => repo.pilotMetrics(t), app)
   assert.ok(m.journeys >= 2); assert.ok('avg_discovery_minutes' in m)
 })
+
+test('pool: the portal_app pool bounds statements and idle transactions (15 s); a runaway query is cancelled', async () => {
+  const c = await appPool().connect()
+  try {
+    const st = (await c.query('SHOW statement_timeout')).rows[0].statement_timeout
+    const it = (await c.query('SHOW idle_in_transaction_session_timeout')).rows[0].idle_in_transaction_session_timeout
+    assert.equal(st, '15s'); assert.equal(it, '15s')
+    await assert.rejects(c.query('SELECT pg_sleep(16)'), /statement timeout/i)
+  } finally { c.release() }
+})
