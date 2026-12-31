@@ -314,9 +314,12 @@ jobs:
       - name: E2E build (development persona profile, local only)
         run: PORTAL_DEV_PERSONAS=enabled PORTAL_ENV=ci npx next build
       - name: Playwright ${{ matrix.browser }} (bounded; retried once if the install stalls)
-        timeout-minutes: 20
+        timeout-minutes: 25
         run: |
-          for i in 1 2; do timeout 540 npx playwright install --with-deps ${{ matrix.browser }} && exit 0; echo "::warning::playwright install attempt $i did not finish"; done; exit 1
+          # timeout stops npx, not the apt-get it started as root; let that apt-get release the dpkg lock (bounded) before the
+          # retry, or the retry fails at once on the lock (run 53047524854, webkit: slow mirror, then "Could not get lock").
+          for i in 1 2; do timeout 540 npx playwright install --with-deps ${{ matrix.browser }} && exit 0; echo "::warning::playwright install attempt $i did not finish"
+            sudo timeout 300 sh -c 'while fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock >/dev/null 2>&1; do sleep 5; done' || true; sudo dpkg --configure -a || true; done; exit 1
       - name: Legacy e2e suite (35) and M10 core suite (9) on ${{ matrix.browser }}, a fresh seed each
         env: { E2E_BROWSER: '${{ matrix.browser }}' }
         run: |
