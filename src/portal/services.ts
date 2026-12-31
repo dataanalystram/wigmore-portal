@@ -12,6 +12,7 @@ import { emphasise, experienceFor } from '../engine/experience'
 import { inAppNotices, selectEngagements } from './engagement'
 import type { Answers, AnswerState, Ctx, QuestionSet } from '../engine/types'
 import { localPorts } from '../integration/local'
+import { routeCommercialReview, routeDiscoveryReview, routeOutcomeVerification } from './actions'
 import * as cfg from './config'
 import * as repo from './repo'
 import { has, canAuthorProposal, canContribute, UUID, type Actor } from './types'
@@ -199,6 +200,7 @@ export async function completeDiscovery(a: Actor, journeyId: string) {
       const run = await ports.executor.execute(ctx, wf.workflowKey, `roadmap:${j.id}:${recId}`)
       if (run.status === 'succeeded' && !run.duplicate) await t.query('INSERT INTO portal.roadmaps (journey_id, org_id, recommendation_id, body) VALUES ($1,$2,$3,$4)', [j.id, j.org_id, recId, buildRoadmap(pw, new Date(Date.now() + 14 * 86400000))])
     }
+    await routeDiscoveryReview(t, a, j, recId) // item 4: the delegated consultant reviews the completed discovery
     const d = await runDecision(t, a, 'discovery_completed', { journey: { ...j, stage: 'recommend' }, answers, slot: 'next_action' })
     return { recommendationId: recId, next: d?.action ?? null }
   })
@@ -283,6 +285,8 @@ export async function proposalAction(a: Actor, proposalId: string, input: { acti
     } else if (input.action === 'submit') {
       await t.query(`UPDATE portal.proposals SET status = 'in_review', updated_at = now() WHERE id = $1`, [p.id])
       await repo.setStage(t, a, j, 'approve', 'proposal_submitted')
+      const reviewRound = (await t.query('SELECT count(*)::int AS n FROM portal.approvals WHERE proposal_id = $1 AND version = $2', [p.id, v.version])).rows[0].n as number
+      await routeCommercialReview(t, a, j, p.id, v.version, v.created_by, reviewRound) // item 4: assigned approvers, never the author
       const d = await runDecision(t, a, 'proposal_submitted', { journey: j })
       if (d?.action.type === 'notify_reviewer' && d.action.templateKey) {
         const tpl = await cfg.engagementTemplate(d.action.templateKey)
@@ -408,7 +412,7 @@ export async function outcomeAction(a: Actor, outcomeId: string, input: { action
     } else if (input.action === 'request_verification') {
       await t.query(`UPDATE portal.outcomes SET status = 'verification_pending', updated_at = now() WHERE id = $1`, [o.id])
       await repo.event(t, a, o.org_id, j.id, 'outcome_verification_requested', { outcome: o.id, version: o.current_version })
-      await onVerificationRequested(t, a, j, o)
+      await routeOutcomeVerification(t, a, j, o.id, o.current_version) // item 4: assigned to the authorised reviewers
     } else {
       const decision = input.action === 'verify' ? 'verified' : 'returned'
       await t.query(`INSERT INTO portal.outcome_verifications (outcome_id, org_id, journey_id, version, decision, reviewer, reason) VALUES ($1,$2,$3,$4,$5,$6,$7)`, [o.id, o.org_id, o.journey_id, o.current_version, decision, a.principalId, input.reason?.trim().slice(0, 1000) || null])
@@ -420,15 +424,11 @@ export async function outcomeAction(a: Actor, outcomeId: string, input: { action
         await t.query(`UPDATE portal.outcomes SET status = 'returned', updated_at = now() WHERE id = $1`, [o.id])
         await repo.event(t, a, o.org_id, j.id, 'outcome_returned', { outcome: o.id, version: o.current_version })
       }
-      await onVerificationDecided(t, a, o, decision)
     }
     await repo.audit(t, a, input.action, 'outcome', o.id, 'allowed', o.org_id)
     return { status: tr.to, version: o.current_version }
   })
 }
-// Hooks for the assigned-actions view (item 4); no-ops until then.
-async function onVerificationRequested(_t: Tx, _a: Actor, _j: repo.Journey, _o: { id: string; org_id: string }) {}
-async function onVerificationDecided(_t: Tx, _a: Actor, _o: { id: string }, _d: 'verified' | 'returned') {}
 
 // ---------------------------------------------------------------- engagements: resume reminders (email preview adapter)
 export async function sweepReminders(a: Actor) {

@@ -16,6 +16,7 @@ import * as cfg from './config'
 import * as repo from './repo'
 import { HttpError, journeyHref, renderAction, runDecision } from './services'
 import { has, UUID, type Actor } from './types'
+import { routeHelpRequest } from './actions'
 import type { Tx } from '../db/withActor'
 
 export type EngagementView = {
@@ -91,6 +92,7 @@ export async function requestHelp(a: Actor, journeyId: string, input: { note?: s
     const j = await repo.getJourney(t, a, journeyId)
     if (!j || !a.orgIds.includes(j.org_id)) throw new HttpError(404, 'This item is not available to you.')
     await repo.event(t, a, j.org_id, j.id, 'help_requested', { stage: j.stage })
+    await routeHelpRequest(t, a, j) // M11 item 4: an assigned action for each delegated consultant (once per journey per day)
     const d = await runDecision(t, a, 'help_requested', { journey: j, ctx: { journeyClosed: j.status !== 'active' } })
     if (!d || d.outcome !== 'selected' || !d.rule) return { deliveries: [], decision: d?.outcome ?? 'none' }
     const keys = [d.action.templateKey, ...((d.action as { templateKeys?: string[] }).templateKeys ?? [])].filter((k): k is string => !!k)
