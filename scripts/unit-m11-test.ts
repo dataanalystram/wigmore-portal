@@ -176,3 +176,13 @@ test('assigned actions: derived status follows the subject; due dates and overdu
   assert.equal(isOverdue('2026-12-29', 'open', new Date('2026-12-30T00:00:00Z')), true)
   assert.equal(isOverdue('2026-12-29', 'completed', new Date('2026-12-30T00:00:00Z')), false)
 })
+
+// ---------- item 3: engagement-to-outcome report (denominators)
+import { chainReport } from '../src/engine/evidence'
+test('evidence chain: report counts decisions for the engagement funnel and distinct journeys for outcomes', () => {
+  const row = (journey_id: string, o: Partial<{ impressions: number; clicks: number; dismissals: number; completions: number; progression: string[]; measured: number; verified: number }>) => ({ journey_id, impressions: 0, clicks: 0, dismissals: 0, completions: 0, progression: [] as string[], measured: 0, verified: 0, ...o })
+  const r = chainReport([row('j1', { impressions: 2, clicks: 1, measured: 2, verified: 1 }), row('j1', { impressions: 1, dismissals: 1, measured: 1 }), row('j2', { impressions: 1, completions: 1, progression: ['proposal_drafted'] }), row('j3', { measured: 5, verified: 5 })])
+  assert.deepEqual(r, { eligible: 4, shown: 3, impressions: 4, interacted: 2, dismissed: 1, completed: 1, journeysShown: 2, journeysProgressed: 1, journeysMeasured: 1, journeysVerified: 1 })
+  assert.equal(r.journeysVerified, 1, 'a verified outcome on a journey never shown an engagement is not counted (j3)')
+  assert.deepEqual(chainReport([]), { eligible: 0, shown: 0, impressions: 0, interacted: 0, dismissed: 0, completed: 0, journeysShown: 0, journeysProgressed: 0, journeysMeasured: 0, journeysVerified: 0 })
+})
