@@ -403,6 +403,26 @@ await t('Console: no admin or portal page logged an error or an uncaught excepti
   expect(bad.length === 0, `${bad.length} console errors: ${bad.slice(0, 4).map((c) => `${c.url} ${c.text}`).join(' | ')}`)
 })
 
+// Security pass: Payload admin lockout over the wire (users auth maxLoginAttempts 5 / lockTime 15 min). Runs last: it locks
+// the seeded admin, then unlocks it in this job's own database so a re-run starts clean.
+await t('Admin lockout: 5 wrong passwords lock the account; the right password is then refused until the lock is cleared', async () => {
+  const c = await browser.newContext()
+  const login = (password) => c.request.post('/api/users/login', { data: { email: EMAIL, password }, headers: { 'content-type': 'application/json' } })
+  const codes = []
+  for (let i = 0; i < 5; i++) codes.push((await login(`wrong-password-${i}`)).status())
+  expect(codes.every((x) => x === 401), `5 wrong passwords: ${codes.join(',')}`)
+  const locked = await login(PASSWORD)
+  const body = await locked.text()
+  expect(locked.status() === 401 && /lock/i.test(body), `right password while locked: HTTP ${locked.status()} ${body.slice(0, 160)}`)
+  const row = (await db.query('SELECT login_attempts, lock_until FROM users WHERE email = $1', [EMAIL])).rows[0]
+  expect(row && row.lock_until && new Date(row.lock_until).getTime() > Date.now() + 10 * 60 * 1000, `lock_until ~15 min ahead: ${JSON.stringify(row)}`)
+  await db.query('UPDATE users SET login_attempts = 0, lock_until = NULL WHERE email = $1', [EMAIL])
+  const ok = await login(PASSWORD)
+  expect(ok.status() === 200, `after the lock is cleared: HTTP ${ok.status()}`)
+  console.log(`  lockout: wrong x5 -> ${codes.join(',')}; right while locked -> ${locked.status()}; after unlock -> ${ok.status()}`)
+  await c.close()
+})
+
 await admin?.ctx.close(); await browser.close(); await db.end()
 const failed = results.filter((r) => !r.ok)
 writeFileSync('test-results/e2e-admin-chromium.json', JSON.stringify({ browser: 'chromium', passed: results.length - failed.length, total: results.length, results, scenario: K, restoredRuleVersion: S.restoredRuleVersion ?? null }, null, 2))

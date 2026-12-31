@@ -42,10 +42,16 @@ async function portalPage(path, wantStatus) {
   expect(!!nonce && nonce.length >= 16, `${path}: script-src carries a nonce`)
   expect(script.includes("'strict-dynamic'"), `${path}: script-src 'strict-dynamic'`)
   expect(!script.includes("'unsafe-inline'"), `${path}: no script 'unsafe-inline' (${script.join(' ')})`)
+  // Security pass F7: <style> elements need 'self' or the nonce; only style ATTRIBUTES may be inline.
+  const styleElem = d['style-src-elem'] ?? []
+  expect(styleElem.length > 0 && !styleElem.includes("'unsafe-inline'") && styleElem.includes(`'nonce-${nonce}'`), `${path}: style-src-elem without 'unsafe-inline', with the response nonce (${styleElem.join(' ')})`)
+  expect((d['style-src-attr'] ?? []).join(' ') === "'unsafe-inline'", `${path}: style-src-attr 'unsafe-inline' only (${(d['style-src-attr'] ?? []).join(' ')})`)
   const html = await r.text()
   const tags = html.match(/<script\b[^>]*>/g) ?? []
   const bare = tags.filter((t) => !t.includes(`nonce="${nonce}"`))
   expect(tags.length > 0 && bare.length === 0, `${path}: all ${tags.length} <script> tags carry the response nonce (${bare.length} without: ${bare.slice(0, 2).join(' ')})`)
+  const styles = (html.match(/<style\b[^>]*>/g) ?? []).filter((t) => !t.includes(`nonce="${nonce}"`))
+  expect(styles.length === 0, `${path}: no inline <style> element without the nonce (${styles.length}: ${styles.slice(0, 2).join(' ')})`)
   return nonce
 }
 

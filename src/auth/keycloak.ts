@@ -19,6 +19,8 @@ export const kc = {
   clientId: () => process.env.KEYCLOAK_PORTAL_CLIENT_ID ?? 'wigmore-portal',
   secret: () => process.env.KEYCLOAK_PORTAL_CLIENT_SECRET,
   enabled: () => Boolean(process.env.KEYCLOAK_ISSUER && process.env.KEYCLOAK_PORTAL_CLIENT_SECRET),
+  /** Audience the ACCESS token must carry (Keycloak audience mapper on the client; real mapper: Requires Mark). */
+  accessAudience: () => process.env.KEYCLOAK_PORTAL_ACCESS_AUDIENCE ?? process.env.KEYCLOAK_PORTAL_CLIENT_ID ?? 'wigmore-portal',
 }
 export const redirectUri = () => `${origin()}/auth/callback`
 
@@ -48,13 +50,24 @@ const tokenCall = async (body: Record<string, string>): Promise<Tokens> => {
   return res.json()
 }
 
-/** Verify ID + access tokens and derive the identity. Exported for tests with a local JWKS. */
+/**
+ * Verify ID + access tokens and derive the identity. Exported for tests with a local JWKS.
+ * ID token: signature, iss, aud = client, exp, nonce; when it names several audiences, azp must be this client (OIDC Core 3.1.3.7).
+ * Access token (security pass, docs/SECURITY-REVIEW.md F5): signature, iss, exp, aud includes the portal audience, azp = this
+ * client, typ = Bearer (so an ID token or a token minted for another client cannot stand in for it), and the same subject.
+ */
 export async function identityFromTokens(t: Pick<Tokens, 'id_token' | 'access_token'>, nonce?: string) {
-  const { payload } = await jwtVerify(t.id_token, keys(), { issuer: kc.issuer(), audience: kc.clientId(), clockTolerance: 30, algorithms: ['RS256', 'ES256', 'PS256'] })
+  const opts = { issuer: kc.issuer(), clockTolerance: 30, algorithms: ['RS256', 'ES256', 'PS256'] }
+  const { payload } = await jwtVerify(t.id_token, keys(), { ...opts, audience: kc.clientId() })
   if (nonce !== undefined && payload.nonce !== nonce) throw new Error('nonce mismatch')
-  const { payload: at } = await jwtVerify(t.access_token, keys(), { issuer: kc.issuer(), clockTolerance: 30, algorithms: ['RS256', 'ES256', 'PS256'] })
-  if (at.sub !== payload.sub || (at as JWTPayload & { azp?: string }).azp !== kc.clientId()) throw new Error('token mismatch')
-  return { sub: payload.sub!, roles: mapRoles((at as { realm_access?: { roles?: unknown } }).realm_access?.roles) }
+  const idAzp = (payload as JWTPayload & { azp?: string }).azp
+  if (Array.isArray(payload.aud) && payload.aud.length > 1 && idAzp !== kc.clientId()) throw new Error('id token azp mismatch')
+  if (idAzp !== undefined && idAzp !== kc.clientId()) throw new Error('id token azp mismatch')
+  const { payload: at } = await jwtVerify(t.access_token, keys(), { ...opts, audience: kc.accessAudience() })
+  const a = at as JWTPayload & { azp?: string; typ?: string; realm_access?: { roles?: unknown } }
+  if (a.typ !== 'Bearer') throw new Error('not an access token')
+  if (!at.sub || at.sub !== payload.sub || a.azp !== kc.clientId()) throw new Error('token mismatch')
+  return { sub: payload.sub!, roles: mapRoles(a.realm_access?.roles) }
 }
 
 export async function finishLogin(params: URLSearchParams, flowCookie: string | undefined) {

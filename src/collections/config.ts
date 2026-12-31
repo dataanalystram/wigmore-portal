@@ -1,6 +1,7 @@
-import { Forbidden, type CollectionBeforeOperationHook, type CollectionConfig, type Field } from 'payload'
+import { APIError, Forbidden, type CollectionBeforeOperationHook, type CollectionConfig, type Field } from 'payload'
 import { safeParse, v, type V } from '../lib/validate'
 import { adminField, hasRole, isAdmin, isEditorOrAdmin, publishedOrStaff, runtimeOrStaff } from '../access/payloadAccess'
+import { clientKey, rateLimited } from '../lib/publicRateLimit'
 import { ALLOWED_ACTIONS, CHANNELS, PLACEMENTS, TRIGGERS } from '../engine/decision'
 
 const OPS = ['eq', 'neq', 'in', 'includes', 'answered', 'unknown', 'gt', 'gte', 'lt', 'lte', 'exists'] as const
@@ -139,9 +140,29 @@ export const refuseUnauthenticatedUserCreate: CollectionBeforeOperationHook = ({
   return args
 }
 
+/**
+ * Per-client throttle on Payload's unauthenticated auth operations (security pass F6). maxLoginAttempts/lockTime lock ONE
+ * account after 5 failures; it does not stop one client spraying a common password across many accounts, or flooding
+ * forgot-password. Key: the salted client hash (src/lib/publicRateLimit.ts clientKey: a trusted proxy's address, else one
+ * shared bucket for direct traffic, which fails closed). Best-effort per instance; a global limit is an edge control
+ * (Requires Mark).
+ */
+export const AUTH_OP_LIMIT = { max: 20, windowMs: 10 * 60 * 1000 }
+const THROTTLED_AUTH_OPS = new Set(['login', 'forgotPassword', 'resetPassword', 'unlock'])
+export const throttleAuthOperations: CollectionBeforeOperationHook = ({ args, operation, req }) => {
+  if (THROTTLED_AUTH_OPS.has(operation)) {
+    const headers = req.headers instanceof Headers ? req.headers : new Headers()
+    if (rateLimited(`payload-auth:${clientKey(headers, null)}`, AUTH_OP_LIMIT.max, AUTH_OP_LIMIT.windowMs)) throw new APIError('Too many attempts. Try again later.', 429)
+  }
+  return args
+}
+
+/** Payload admin lockout (security pass): 5 failed logins lock the account for 15 minutes. Asserted by unit-security and e2e-admin. */
+export const USERS_AUTH = { tokenExpiration: 8 * 3600, maxLoginAttempts: 5, lockTime: 15 * 60 * 1000 } as const
+
 export const Users: CollectionConfig = {
-  slug: 'users', auth: { tokenExpiration: 8 * 3600, maxLoginAttempts: 5, lockTime: 15 * 60 * 1000 },
-  hooks: { beforeOperation: [refuseUnauthenticatedUserCreate] },
+  slug: 'users', auth: { ...USERS_AUTH },
+  hooks: { beforeOperation: [throttleAuthOperations, refuseUnauthenticatedUserCreate] },
   admin: { useAsTitle: 'email', group: 'Administration' },
   access: { read: ({ req }) => (hasRole(req.user, 'experience_admin') ? true : req.user ? { id: { equals: req.user.id } } : false), create: isAdmin, update: isAdmin, delete: isAdmin, admin: ({ req }) => hasRole(req.user, 'experience_admin', 'editor') },
   fields: [{ name: 'roles', type: 'select', hasMany: true, required: true, defaultValue: ['editor'], options: ['experience_admin', 'editor'], access: { update: adminField, create: adminField }, saveToJWT: true }],
