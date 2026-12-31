@@ -33,6 +33,11 @@ const future = new Date(Date.now() + 120 * 86400000).toISOString().slice(0, 10)
 // are recorded and counted, never failed on. Anything else fails the final "Console" check.
 const consoleLog = []
 const EXPECTED_4XX = /^Failed to load resource: the server responded with a status of 4\d\d/
+// Documented browser-specific allowance, identical to scripts/e2e-m10.mjs (M10, docs/COVERAGE-MATRIX.md R8.4): Playwright's
+// WebKit on Linux reports a Next.js RSC prefetch (`?_rsc=`) cancelled by navigation as an uncaught "… due to access
+// control checks." error. WebKit only, that exact shape only; counted and listed in test-results/e2e-webkit-console.json,
+// never dropped silently. Real Safari: UNTESTED.
+const WEBKIT_PREFETCH_ABORT = /^uncaught: \S*[?&]_rsc=[A-Za-z0-9_-]+ due to access control checks\.?$/
 function watch(page) {
   page.on('console', (m) => { if (m.type() === 'error') consoleLog.push({ url: page.url(), text: m.text().slice(0, 400) }) })
   page.on('pageerror', (e) => consoleLog.push({ url: page.url(), text: `uncaught: ${String(e?.message ?? e).slice(0, 400)}` }))
@@ -370,10 +375,14 @@ await t('Navigation: every persona clicks every primary nav link and lands on it
       await s.page.click(`[data-testid="${tid}"]`)
       const target = href.split('#')[0] || '/'
       await s.page.waitForURL((u) => u.pathname === target || (tid === 'nav-admin' && u.pathname.startsWith('/admin')), { timeout: 20000 })
+      // waitForURL resolves when the client router changes the URL, before the RSC payload has landed. The next goto
+      // then aborted that fetch: Firefox NS_BINDING_ABORTED, WebKit "interrupted by another navigation" (run
+      // 52889131548). Let the page settle first, as a person would before clicking on.
+      await s.page.waitForLoadState('networkidle')
       if (href.includes('#')) expect(new URL(s.page.url()).hash === '#' + href.split('#')[1], `${who} ${tid}: hash ${s.page.url()}`)
     }
-    await s.page.goto('/workspace/account'); await s.page.click('[data-testid="brand"]'); await s.page.waitForURL((u) => u.pathname === '/')
-    await s.ctx.close()
+    await s.page.goto('/workspace/account'); await s.page.waitForLoadState('networkidle'); await s.page.click('[data-testid="brand"]'); await s.page.waitForURL((u) => u.pathname === '/')
+    await s.page.waitForLoadState('networkidle'); await s.ctx.close()
   }
 })
 
@@ -451,9 +460,11 @@ await t('Runner controls: text answer, back keeps the saved value, jump list, pr
   await a.page.goto(`/workspace/journeys/${id}`); await a.page.waitForSelector('[data-testid="summary-other_platform"]')
   await a.page.click('[data-testid="correct-other_platform"]'); await a.page.waitForURL('**/discover?q=other_platform')
   await a.page.waitForSelector('[data-testid="question-form"][data-qid="other_platform"]', { timeout: 10000 }) // Correct opens the question it names
+  await a.page.waitForLoadState('networkidle')
   for (const [tab, empty] of [['recommendation', 'no-recommendation'], ['roadmap', 'no-roadmap'], ['proposal', 'no-proposal'], ['delivery', 'no-delivery']]) {
     await a.page.goto(`/workspace/journeys/${id}`); await a.page.click(`[data-testid="tab-${tab}"]`)
     await a.page.waitForSelector(`[data-testid="${empty}"]`); expect(new URL(a.page.url()).searchParams.get('tab') === tab, `tab-${tab} sets ?tab`)
+    await a.page.waitForLoadState('networkidle') // tab-link prefetches settle before the next goto (WebKit page crash, run 52889131548)
     await check(a.page, `journey ${tab} (empty state)`, [empty])
   }
   await a.page.click('[data-testid="tab-activity"]'); await a.page.waitForSelector('[data-testid="revisions"]')
@@ -591,7 +602,10 @@ await t('Keyboard only: answer a question, move through the runner and reach eve
   expect(await m.page.evaluate(() => document.activeElement?.getAttribute('data-testid') === 'question-next'), 'Tab reaches Save and continue')
   await m.page.keyboard.press('Enter')
   await m.page.waitForFunction((p) => document.querySelector('[data-testid="question-form"]')?.getAttribute('data-qid') !== p, first, { timeout: 15000 })
-  await m.page.waitForFunction(() => document.activeElement?.id === 'q-legend', null, { timeout: 3000 }) // focus moves to the next question legend
+  // focus moves to the next question's prompt
+  await m.page.waitForFunction(() => document.activeElement?.id === 'q-legend', null, { timeout: 3000 }).catch(async (e) => {
+    throw new Error(`${String(e?.message ?? e).split('\n')[0]}; focus is on ${await m.page.evaluate(() => { const a = document.activeElement; return `${a?.tagName?.toLowerCase()}#${a?.id ?? ''}[${a?.getAttribute('data-testid') ?? ''}]` })}`)
+  })
   await m.page.goto('/workspace'); await m.page.waitForSelector('[data-testid="next-action"]'); await m.page.waitForLoadState('networkidle')
   const nav = await m.page.locator('nav[aria-label="Primary"] a').count()
   const seen = new Set(), trail = []
@@ -851,9 +865,11 @@ await t('Keyboard: skip link and focus-visible ring on the discovery runner', as
 })
 
 await t('Console: no page logged an error or an uncaught exception (expected 4xx resource lines counted separately)', async () => {
-  const bad = consoleLog.filter((c) => !EXPECTED_4XX.test(c.text))
-  const expected = consoleLog.length - bad.length
-  console.log(`       console: ${consoleLog.length} error lines; ${expected} expected 4xx resource lines from negative tests; ${bad.length} other`)
+  const aborted = BROWSER === 'webkit' ? consoleLog.filter((c) => WEBKIT_PREFETCH_ABORT.test(c.text)) : []
+  const bad = consoleLog.filter((c) => !EXPECTED_4XX.test(c.text) && !aborted.includes(c))
+  const expected = consoleLog.length - bad.length - aborted.length
+  if (BROWSER !== 'chromium') writeFileSync(`test-results/e2e-${BROWSER}-console.json`, JSON.stringify({ expected4xx: expected, webkitPrefetchAborts: aborted, errors: bad }, null, 2))
+  console.log(`       console: ${consoleLog.length} error lines; ${expected} expected 4xx resource lines from negative tests; ${aborted.length} documented WebKit prefetch aborts; ${bad.length} other`)
   expect(bad.length === 0, `console errors: ${bad.slice(0, 8).map((c) => `${new URL(c.url || BASE).pathname}: ${c.text}`).join(' || ')}`)
 })
 
