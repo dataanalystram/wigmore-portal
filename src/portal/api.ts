@@ -10,6 +10,7 @@ import { getActor } from '../auth/actor'
 import { origin, readSessionToken, SESSION_COOKIE } from '../auth/session'
 import { clientKey, rateLimited } from '../lib/publicRateLimit'
 import { scrubText } from '../lib/logRedact'
+import { securityEvent } from '../lib/securityLog'
 import { HttpError } from './services'
 import type { Actor } from './types'
 
@@ -24,8 +25,8 @@ export function sameOrigin(req: Request): boolean {
  * Refusals inside a service (403/404 on a resource) are written to portal.audit_events instead (repo.audit).
  */
 export function refused(req: Request, status: number, reason: string, key?: string) {
-  const route = scrubText(new URL(req.url).pathname.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, ':id').slice(0, 120))
-  console.warn(JSON.stringify({ evt: 'portal.refused', status, reason, route, client: key ?? null, at: new Date().toISOString() }))
+  const route = new URL(req.url).pathname.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, ':id').slice(0, 120)
+  securityEvent('portal.refused', { status, reason, route, client: key ?? null })
 }
 export function handler<T, P = Record<string, string>>(schema: V<T>, fn: (a: Actor | null, body: T, params: P) => Promise<unknown>, opts: Opts = {}) {
   return async (req: NextRequest, ctx: { params: Promise<P> }) => {

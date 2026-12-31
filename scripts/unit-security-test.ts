@@ -7,6 +7,7 @@ import { refuseUnauthenticatedUserCreate, throttleAuthOperations, AUTH_OP_LIMIT,
 import { MAX_KEYS, rateLimited, __resetRateLimits } from '../src/lib/publicRateLimit'
 import { sessionCookieName } from '../src/auth/session'
 import { scrubText } from '../src/lib/logRedact'
+import { authFailureReason, securityLine, subjectHash } from '../src/lib/securityLog'
 
 const call = (operation: string, user: unknown, context: Record<string, unknown> = {}) =>
   (refuseUnauthenticatedUserCreate as unknown as (a: unknown) => unknown)({ args: { data: {} }, operation, req: { user, context, t: undefined }, collection: {}, context })
@@ -79,4 +80,16 @@ test('F6 Payload auth throttle: login/forgot-password beyond the per-client limi
   assert.doesNotThrow(() => op('read'), 'read is not throttled')
   assert.doesNotThrow(() => op('create'), 'create is not throttled here (F1 hook decides)')
   __resetRateLimits()
+})
+
+test('Security log lines: one JSON line, no PII, no log injection, subjects hashed, failure reasons are classes only', () => {
+  const line = securityLine('portal.auth', { outcome: 'failure', reason: 'bad\n{"evt":"forged"} for jane.doe@example.test Bearer abc.def.ghi', subject: subjectHash('kc:user-1') })
+  assert.equal(line.split('\n').length, 1, 'single line')
+  const o = JSON.parse(line)
+  assert.equal(o.evt, 'portal.auth'); assert.ok(!line.includes('jane.doe@example.test'), 'e-mail scrubbed'); assert.ok(!line.includes('abc.def.ghi'), 'token scrubbed')
+  assert.match(o.subject, /^[0-9a-f]{16}$/); assert.ok(!line.includes('user-1'), 'subject only as a hash')
+  assert.equal(subjectHash(null), null)
+  assert.equal(authFailureReason(new Error('nonce mismatch')), 'nonce mismatch')
+  assert.equal(authFailureReason(Object.assign(new Error('"aud" claim check failed'), { code: 'ERR_JWT_CLAIM_VALIDATION_FAILED' })), 'ERR_JWT_CLAIM_VALIDATION_FAILED')
+  assert.equal(authFailureReason(new Error('user jane.doe@example.test is odd')), 'error', 'unknown messages are not echoed')
 })
