@@ -41,7 +41,7 @@ test('F4 logs: scrubText removes params, e-mail addresses, bearer tokens, JWTs a
 })
 
 test('Payload admin lockout: users auth locks an account for 15 minutes after 5 failed logins', () => {
-  const auth = Users.auth as { maxLoginAttempts?: number; lockTime?: number }
+  const auth = Users.auth as unknown as { maxLoginAttempts?: number; lockTime?: number }
   assert.equal(auth.maxLoginAttempts, 5)
   assert.equal(auth.lockTime, 15 * 60 * 1000)
   assert.ok((Users.hooks?.beforeOperation ?? []).includes(throttleAuthOperations), 'auth throttle hook registered')
@@ -76,7 +76,7 @@ test('F6 Payload auth throttle: login/forgot-password beyond the per-client limi
   const headers = new Headers()
   const op = (operation: string) => (throttleAuthOperations as unknown as (a: unknown) => unknown)({ args: {}, operation, req: { headers, user: null, context: {} }, collection: {}, context: {} })
   for (let i = 0; i < AUTH_OP_LIMIT.max; i++) assert.doesNotThrow(() => op(i % 2 ? 'login' : 'forgotPassword'), `attempt ${i + 1}`)
-  assert.throws(() => op('login'), (e: { status?: number }) => e.status === 429, 'over the limit: 429')
+  assert.throws(() => op('login'), (e: unknown) => (e as { status?: number }).status === 429, 'over the limit: 429')
   assert.doesNotThrow(() => op('read'), 'read is not throttled')
   assert.doesNotThrow(() => op('create'), 'create is not throttled here (F1 hook decides)')
   __resetRateLimits()
