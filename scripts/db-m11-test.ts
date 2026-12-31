@@ -115,3 +115,66 @@ test('outcome verification: database guarantees as portal_app: insert-only histo
   const forced = (await owner.query(`SELECT count(*)::int n FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'portal' AND c.relname IN ('outcome_versions','outcome_verifications') AND c.relrowsecurity AND c.relforcerowsecurity`)).rows[0].n
   assert.equal(forced, 2, 'RLS enabled and forced on both tables')
 })
+
+// ---------------------------------------------------------------- item 4: assigned actions (demonstration routing)
+import * as acts from '../src/portal/actions'
+test('assigned actions: routed to the right people; derived reviews follow their subject; the result author is never routed a verification', async () => {
+  const av = await acts.listActions(actors.avery)
+  const cr = av.find((r) => r.kind === 'commercial_review' && r.journey_id === ids.contoso)!
+  assert.ok(cr && cr.mine && cr.status === 'open', 'seeded commercial review for the approver, open while the proposal is in review')
+  const grrV2 = av.find((r) => r.kind === 'outcome_verification' && r.subject_id === ids.grr && r.subject_version === 2)!
+  assert.equal(grrV2.status, 'completed', 'verified earlier in this file: the action completed with it')
+  const cv = av.filter((r) => r.kind === 'outcome_verification' && r.subject_id === ids.contosoOutcome).map((r) => [r.subject_version, r.status])
+  assert.deepEqual(cv.sort(), [[1, 'completed'], [2, 'completed']], 'one routed verification per requested version, both closed by the reviews')
+  const coraRouted = await owner.query(`SELECT count(*)::int n FROM portal.assigned_actions WHERE kind = 'outcome_verification' AND subject_id = $1 AND assignee = $2`, [ids.contosoOutcome, actors.cora.principalId])
+  assert.equal(coraRouted.rows[0].n, 0, 'Cora recorded v1, so she is never asked to verify this outcome')
+  const before = await owner.query(`SELECT count(*)::int n FROM portal.assigned_actions WHERE kind = 'help_request' AND journey_id = (SELECT id FROM portal.journeys j WHERE j.objective_key = 'improve-education' AND j.org_id = (SELECT id FROM portal.organizations WHERE name = 'Contoso Analytics') ORDER BY started_at LIMIT 1) AND dedupe_key LIKE 'help:%'`)
+  const jSam = await j('Contoso Analytics', 'improve-education')
+  await (await import('../src/portal/engagement')).requestHelp(actors.sam, jSam, {})
+  await (await import('../src/portal/engagement')).requestHelp(actors.sam, jSam, {})
+  const after = (await owner.query(`SELECT count(*)::int n FROM portal.assigned_actions WHERE kind = 'help_request' AND journey_id = $1 AND dedupe_key LIKE 'help:%'`, [jSam])).rows[0].n
+  assert.equal(after, Math.max(before.rows[0].n, 1), 'one routed help action per journey per day, however often help is asked')
+  assert.equal((await owner.query(`SELECT count(*)::int n FROM portal.assigned_actions WHERE kind = 'help_request' AND journey_id = $1 AND assignee <> $2`, [jSam, actors.cora.principalId])).rows[0].n, 0, 'only the delegated consultant')
+})
+
+test('assigned actions: the assignee responds, requests a correction and completes; history is kept; the customer is told', async () => {
+  const jSam = await j('Contoso Analytics', 'improve-education')
+  const help = (await acts.listActions(actors.cora)).find((r) => r.kind === 'help_request' && r.journey_id === jSam && r.mine && r.status === 'open')!
+  assert.ok(help, 'open help request assigned to the consultant')
+  assert.deepEqual(await acts.moveAction(actors.cora, help.id, { move: 'respond', note: 'I can walk you through the Skilljar report on Tuesday.' }), { status: 'responded' })
+  assert.deepEqual(await acts.moveAction(actors.cora, help.id, { move: 'request_correction', note: 'Please correct the completion rate: it looks like a count, not a %.' }), { status: 'correction_requested' })
+  const msg = (await owner.query(`SELECT count(*)::int n FROM portal.engagements WHERE journey_id = $1 AND recipient = $2 AND template_key IN ('action-response','action-correction')`, [jSam, actors.sam.principalId])).rows[0].n
+  assert.ok(msg >= 2, 'the customer received the response and the correction request')
+  assert.deepEqual(await acts.moveAction(actors.cora, help.id, { move: 'complete' }), { status: 'completed' })
+  assert.equal(await status(acts.moveAction(actors.cora, help.id, { move: 'respond', note: 'One more thing to add' })), 409, 'closed')
+  const row = (await acts.listActions(actors.sam)).find((r) => r.id === help.id)!
+  assert.equal(row.mine, false); assert.equal(row.status, 'completed', 'the customer sees the status of help on their journey')
+  assert.deepEqual(row.history.map((h) => h.to_status), ['open', 'responded', 'correction_requested', 'completed'])
+})
+
+test('assigned actions: negative permissions: customer, other reviewer, partner, outsider, admin; and the database refuses direct writes', async () => {
+  const cr = (await acts.listActions(actors.avery)).find((r) => r.kind === 'commercial_review' && r.journey_id === ids.contoso)!
+  const jSam = await j('Contoso Analytics', 'improve-education')
+  const help = (await owner.query(`SELECT id FROM portal.assigned_actions WHERE kind = 'help_request' AND journey_id = $1 AND status = 'open' LIMIT 1`, [jSam])).rows[0]?.id
+    ?? (await owner.query(`SELECT id FROM portal.assigned_actions WHERE kind = 'help_request' AND journey_id = $1 LIMIT 1`, [jSam])).rows[0].id
+  assert.equal(await status(acts.moveAction(actors.sam, help, { move: 'complete' })), 403, 'the customer is not the assignee')
+  assert.equal(await status(acts.moveAction(actors.avery, help, { move: 'complete' })), 403, 'another internal person is not the assignee')
+  assert.equal(await status(acts.moveAction(actors.pat, help, { move: 'complete' })), 404, 'partner: not visible')
+  assert.equal(await status(acts.moveAction(actors.priya, help, { move: 'complete' })), 404, 'other organisation: not visible')
+  assert.equal(await status(acts.moveAction(actors.avery, cr.id, { move: 'complete' })), 409, 'a commercial review completes with its review, not by hand')
+  assert.deepEqual(await acts.listActions(actors.pat), [], 'a partner holds no organisation scope')
+  assert.equal(await status(acts.listActions(actors.ezra)), 403)
+  // Direct SQL as portal_app.
+  const st0 = (await owner.query('SELECT status FROM portal.assigned_actions WHERE id = $1', [cr.id])).rows[0].status
+  assert.equal(await sqlAs(actors.sam, `UPDATE portal.assigned_actions SET status = 'completed' WHERE id = $1`, [cr.id]), 'ok', 'RLS: the update matches no row for a non-assignee')
+  assert.equal((await owner.query('SELECT status FROM portal.assigned_actions WHERE id = $1', [cr.id])).rows[0].status, st0, 'unchanged')
+  assert.equal(await sqlAs(actors.avery, `UPDATE portal.assigned_actions SET status = 'completed' WHERE id = $1`, [cr.id]), 'P0001', 'derived actions never move by hand')
+  const open = (await owner.query(`INSERT INTO portal.assigned_actions (org_id, journey_id, kind, subject_id, assignee, due_date, dedupe_key) SELECT org_id, id, 'discovery_review', id::text, $2, current_date + 3, 'db-test:' || gen_random_uuid() FROM portal.journeys WHERE id = $1 RETURNING id`, [jSam, actors.cora.principalId])).rows[0].id
+  assert.equal(await sqlAs(actors.cora, `UPDATE portal.assigned_actions SET status = 'completed' WHERE id = $1`, [open]), 'P0001', 'a move needs its history row')
+  assert.equal(await sqlAs(actors.cora, `UPDATE portal.assigned_actions SET assignee = $2 WHERE id = $1`, [open, actors.avery.principalId]), '42501', 'only the status column is writable')
+  assert.equal(await sqlAs(actors.cora, `DELETE FROM portal.assigned_action_history WHERE action_id = $1`, [open]), '42501', 'history cannot be deleted')
+  assert.equal(await sqlAs(actors.sam, `INSERT INTO portal.assigned_action_history (action_id, org_id, journey_id, from_status, to_status, by) SELECT id, org_id, journey_id, 'open', 'completed', $2 FROM portal.assigned_actions WHERE id = $1`, [open, actors.sam.principalId]), 'P0001', 'only the assignee records a move')
+  assert.equal(await sqlAs(actors.cora, `INSERT INTO portal.assigned_action_history (action_id, org_id, journey_id, from_status, to_status, by) SELECT id, org_id, journey_id, 'open', 'completed', $2 FROM portal.assigned_actions WHERE id = $1`, [open, actors.avery.principalId]), '42501', 'history is written as the acting principal (RLS)')
+  const forced = (await owner.query(`SELECT count(*)::int n FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'portal' AND c.relname IN ('assigned_actions','assigned_action_history') AND c.relrowsecurity AND c.relforcerowsecurity`)).rows[0].n
+  assert.equal(forced, 2)
+})
