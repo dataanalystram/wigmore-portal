@@ -326,6 +326,73 @@ await t('Evidence chain: the approver sees event → rule → shown → interact
   await c.ctx.close()
 })
 
+// ============ Item 4: human workflows (assigned actions, demonstration routing)
+const actionRow = (page, kind, journeyId) => page.locator(`[data-testid="actions-mine-table"] tr[data-kind="${kind}"][data-journey="${journeyId}"]`).first()
+const actionId = async (loc) => (await loc.getAttribute('data-testid')).replace('action-', '')
+async function waitStatus(page, id, st) { await page.waitForFunction(([i, s]) => document.querySelector(`[data-testid="action-${i}"]`)?.getAttribute('data-status') === s, [id, st], { timeout: 15000 }) }
+await t('Assigned actions (consultant): discovery review routed on completion; help request respond → complete; correction requested; history and routing label', async () => {
+  const churn = await jid('Contoso Analytics', 'reduce-churn'), edu = await jid('Contoso Analytics', 'improve-education')
+  expect(churn, 'the retention journey completed in the conversation test exists')
+  const s = await as('cora'); await s.page.goto('/workspace/actions'); await s.page.waitForSelector('[data-testid="actions-mine"]')
+  expect((await s.page.locator('[data-testid="routing-label"]').textContent()) === 'Demonstration routing', 'routing labelled as demonstration')
+  const dr = actionRow(s.page, 'discovery_review', churn), help = actionRow(s.page, 'help_request', edu)
+  expect(await dr.count() === 1 && await dr.getAttribute('data-status') === 'open', 'discovery review routed to the delegated consultant when discovery completed')
+  expect(await help.count() === 1 && await help.getAttribute('data-status') === 'open', 'seeded help request assigned to the consultant')
+  await axe(s.page, 'assigned actions (consultant)')
+  await shot(s.page, 'actions-consultant', true)
+  const hid = await actionId(help)
+  await s.page.click(`[data-testid="action-respond-${hid}"]`); await s.page.waitForSelector('.toast.err')
+  expect(await s.page.locator(`[data-testid="action-${hid}"]`).getAttribute('data-status') === 'open', 'a response without a note is refused')
+  await s.page.fill(`[data-testid="action-note-${hid}"]`, 'I can walk you through the Skilljar report on Tuesday (demo).')
+  await s.page.click(`[data-testid="action-respond-${hid}"]`); await waitStatus(s.page, hid, 'responded')
+  await s.page.click(`[data-testid="action-complete-${hid}"]`); await waitStatus(s.page, hid, 'completed')
+  expect(await s.page.locator(`[data-testid="action-controls-${hid}"]`).count() === 0, 'no controls on a completed action')
+  await s.page.click(`[data-testid="action-${hid}"] details summary`)
+  expect((await s.page.locator(`[data-testid="action-${hid}"] details`).textContent()).includes('Responded → Completed'), 'completion history shown')
+  const did = await actionId(dr)
+  await s.page.fill(`[data-testid="action-note-${did}"]`, 'Please confirm the churn baseline: is 14% gross revenue churn? (demo)')
+  await s.page.click(`[data-testid="action-correction-${did}"]`); await waitStatus(s.page, did, 'correction_requested')
+  expect(await count(`SELECT count(*)::int n FROM portal.assigned_action_history WHERE action_id = $1`, [did]) === 2, 'routing + correction in the history')
+  await s.ctx.close()
+})
+
+await t('Assigned actions (approver): commercial review routed on submission, never to the author, completes with the approval; outcome verifications closed by their reviews', async () => {
+  const churn = await jid('Contoso Analytics', 'reduce-churn')
+  const sam = await as('sam'); await sam.page.goto(`/workspace/journeys/${churn}?tab=recommendation`)
+  await sam.page.click('[data-testid="create-proposal"]'); await sam.page.waitForSelector('[data-testid="proposal"]', { timeout: 20000 })
+  await sam.page.click('[data-testid="submit-proposal"]'); await sam.page.waitForSelector('[data-testid="proposal"][data-status="in_review"]', { timeout: 15000 })
+  const samId = (await db.query(`SELECT id FROM portal.principals WHERE subject = 'dev:sam'`)).rows[0].id
+  expect(await count(`SELECT count(*)::int n FROM portal.assigned_actions WHERE kind = 'commercial_review' AND journey_id = $1 AND assignee = $2`, [churn, samId]) === 0, 'never routed to the author')
+  await sam.page.goto('/workspace/actions'); await sam.page.waitForSelector('[data-testid="actions-others"]')
+  const seen = sam.page.locator(`[data-testid="actions-others-table"] tr[data-kind="commercial_review"][data-journey="${churn}"]`)
+  expect(await seen.count() === 1 && await seen.locator('[data-testid^="action-controls-"]').count() === 0, 'the customer sees the review on their journey, read-only')
+  await sam.ctx.close()
+  const av = await as('avery'); await av.page.goto('/workspace/actions'); await av.page.waitForSelector('[data-testid="actions-mine"]')
+  const cr = actionRow(av.page, 'commercial_review', churn)
+  expect(await cr.getAttribute('data-status') === 'open', 'commercial review open for the approver')
+  const cid = await actionId(cr)
+  await av.page.click(`[data-testid="action-open-${cid}"]`); await av.page.waitForURL(/tab=proposal/)
+  await av.page.click('[data-testid="approve-proposal"]'); await av.page.waitForSelector('[data-testid="approved-version"]', { timeout: 15000 })
+  await av.page.goto('/workspace/actions'); await av.page.waitForSelector('[data-testid="actions-mine"]')
+  expect(await av.page.locator(`[data-testid="action-${cid}"]`).getAttribute('data-status') === 'completed', 'completed by the approval record')
+  const tj = await jid('Tailspin Software', 'reduce-churn')
+  const ov = await av.page.locator(`[data-testid="actions-mine-table"] tr[data-kind="outcome_verification"][data-journey="${tj}"]`).evaluateAll((rs) => rs.map((r) => r.getAttribute('data-status')))
+  expect(ov.length >= 3 && ov.every((x) => x === 'completed'), `outcome verifications routed to the approver are closed by their reviews: ${ov.join(',')}`)
+  await axe(av.page, 'assigned actions (approver)')
+  await shot(av.page, 'actions-approver', true)
+  await av.ctx.close()
+})
+
+await t('Assigned actions: negative permissions over HTTP: customer and other reviewer 403, partner and outsider 404; partner has no Actions page entry', async () => {
+  const anyHelp = (await db.query(`SELECT id FROM portal.assigned_actions WHERE kind = 'discovery_review' ORDER BY created_at DESC LIMIT 1`)).rows[0].id
+  for (const [who, want] of [['sam', 403], ['avery', 403], ['pat', 404], ['priya', 404], ['theo', 404]]) {
+    const s = await as(who); const r = await s.api(`/portal-api/actions/${anyHelp}`, { move: 'complete' })
+    expect(r.status() === want, `${who} → ${r.status()} (want ${want})`); await s.ctx.close()
+  }
+  const p = await as('pat'); await p.page.goto('/workspace')
+  expect(await p.page.locator('[data-testid="nav-actions"]').count() === 0, 'partner: no Actions entry'); await p.ctx.close()
+})
+
 // ============ console (always last)
 await t('Console: no page logged an error or an uncaught exception (expected 4xx resource lines counted separately)', async () => {
   const bad = consoleLog.filter((c) => !EXPECTED_4XX.test(c.text))
