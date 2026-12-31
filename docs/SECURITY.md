@@ -3,7 +3,7 @@
 Scope: this repository at branch `m11` (prototype). All data is fictional. Method: a repo-grounded threat model
 (trust boundaries, assets, abuse paths, evidence anchors), reviewed with a differential review of the security pass
 commits. Companion documents: [`ASVS-L2.md`](ASVS-L2.md) (control status and evidence) and
-[`SECURITY-REVIEW.md`](SECURITY-REVIEW.md) (findings F1–F7 with exploit paths and fixes).
+[`SECURITY-REVIEW.md`](SECURITY-REVIEW.md) (findings F1–F10 with exploit paths and fixes).
 
 Evidence rule: a control is claimed only with a test name and a CI run id. Anything that needs real infrastructure is
 marked **UNTESTED** or **Requires Mark** (a decision or environment owned outside this repo), never claimed. That covers:
@@ -63,11 +63,11 @@ request author against CI.
 
 | STRIDE | Threat | Control (evidence) | Status |
 |---|---|---|---|
-| S | Self-registration of the first admin on an empty users table | `refuseUnauthenticatedUserCreate` (`src/collections/config.ts:138`, F1); unit-security `F1 payload users`. | Done |
-| S | Password guessing against one account | `maxLoginAttempts: 5`, `lockTime: 15 min` (`config.ts:161`); unit-security `Payload admin lockout …`; e2e-admin `Admin lockout: 5 wrong passwords lock the account …` over the wire. | Done |
-| S | Password spraying across accounts, forgot-password flooding | Per-client throttle on login/forgotPassword/resetPassword/unlock, 20 per 10 min (`config.ts:152`, F6); unit-security `F6 Payload auth throttle`. | Done (per instance) |
+| S | Self-registration of the first admin on an empty users table | `refuseUnauthenticatedUserCreate` (`src/collections/config.ts:142`, F1); unit-security `F1 payload users`. | Done |
+| S | Password guessing against one account | `maxLoginAttempts: 5`, `lockTime: 15 min` (`config.ts:165`); unit-security `Payload admin lockout …`; e2e-admin `Admin lockout: 5 wrong passwords lock the account …` over the wire. | Done |
+| S | Password spraying across accounts, forgot-password flooding | Per-client throttle on login/forgotPassword/resetPassword/unlock, 20 per 10 min (`config.ts:156`, F6); unit-security `F6 Payload auth throttle`. | Done (per instance) |
 | T | Editor escalates to admin | `roles` field access `adminField`; users create/update/delete `isAdmin`; e2e-admin `Non-admin personas are refused …`. | Done |
-| T | Collection without access control (Payload default = any logged-in user) | Every registered collection has explicit read/create/update/delete functions, anonymous create/update/delete false; unit-security `Payload collections: every registered collection has explicit …`. | Done |
+| T | Collection without access control (Payload default = any logged-in user) | F10: a spread order bug had dropped create/update/delete on 4 collections (editor could change rules). Fixed in `configCollection` (`src/collections/config.ts:34-44`); unit-security `Payload collections: every registered collection has explicit …` and `F10 Payload collection access: an editor cannot …`. | Done |
 | I | Static admin CSP keeps `unsafe-inline` | Third-party admin bundle; narrow exception for `/admin` and `/api` only (`next.config.mjs`), DR-M11-5 / G-CSP-ADMIN. | Accepted residual |
 | R | Config change without a record | Payload versions/drafts on configuration collections; `ruleVersion` increments on publish (DB test `rule versioning …`). | Done |
 | D | Lockout used to deny an admin | A locked admin waits 15 minutes; with no trusted proxy all direct anonymous traffic shares one throttle bucket (fails closed). | Accepted residual |

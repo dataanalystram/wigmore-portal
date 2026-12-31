@@ -13,6 +13,7 @@ they found something.
 
 | ID | Severity | Title | Fixed in |
 |---|---|---|---|
+| F10 | High | Four Payload collections fell back to "any signed-in Payload user" for create/update/delete | `27e9238` |
 | F1 | High | Payload first-user registration let anyone become `experience_admin` on an empty users table | `036cecc` |
 | F2 | Medium | Rate-limiter eviction: flooding new keys reset every bucket, including an active limit | `036cecc` |
 | F3 | Medium | Session cookie without `__Host-` prefix (cookie tossing / fixation from a sibling host) | `036cecc` |
@@ -24,13 +25,35 @@ they found something.
 | F9 | Low | Authentication events and pre-service refusals were not logged | `9bd04ab`, `88da955` |
 | T1 | Test gap | authz-matrix had no foreign row to probe for 17 persona × endpoint pairs | `6627e21` |
 
+### F10 — Payload collection access overwritten by a spread (High)
+- **Exploit path.** `configCollection` built `access: { read: publishedOrStaff, create: isAdmin, update: isAdmin,
+  delete: isAdmin, readVersions: isAdmin, ...c.access }` and then spread `...c`, whose own `access` replaced the merged
+  object. Four collections pass a partial `access`: `personalization-rules` and `engagement-templates` and `packages`
+  (`{ read: runtimeOrStaff }`) and `content-variants` (`{ create, update: isEditorOrAdmin }`). For the operations they
+  did not name, Payload applies its default, which allows any signed-in Payload user. An `editor` (a non-admin Payload
+  user) could therefore `POST/PATCH/DELETE /api/personalization-rules`, publish a rule that changes what every customer
+  sees, rewrite engagement templates (message content), delete packages or content variants, and read rule version
+  history. Anonymous callers were still refused, which is why the e2e-admin "non-admin" check (a portal persona with no
+  Payload login) passed.
+- **Evidence.** `src/collections/config.ts:34-44` (`configCollection`), collections at `config.ts:85,108,115,128`.
+  Blast radius: every collection built by `configCollection` (7 of 8; `users` is separate).
+- **Found by.** The new unit-security test `Payload collections: every registered collection has explicit
+  read/create/update/delete access functions` failed in run `53055025623` (job `test`, unit 80 passed / 1 failed:
+  `personalization-rules: access.create is an explicit function`).
+- **Fix.** `...c` first, then the merged `access`.
+- **Tests.** unit-security `Payload collections: every registered collection has explicit …` and `F10 Payload
+  collection access: an editor cannot create, update or delete rules, templates, packages, objectives or question
+  sets; may edit content variants only` (calls each collection's real access functions as an editor and as an admin).
+- **Residual.** The test exercises the access functions Payload calls, not an editor over HTTP (no editor login exists
+  in the e2e seed). Field-level access is covered for `roles`, `ruleVersion` and `fictional` only.
+
 ### F1 — Payload first-register (High)
 - **Exploit path.** Payload serves `POST /api/users/first-register` (and the `/admin/create-first-user` form) while the
   `users` table is empty, and runs it with `overrideAccess`, bypassing `create: isAdmin` and the `roles` field access.
   On any deployment whose seed did not create the admin (`SEED_ADMIN_PASSWORD` unset: the CI test job, docker compose,
   README path B) the first anonymous visitor to `/admin` could create `{roles: ['experience_admin']}` and publish
   personalisation rules shown to every customer.
-- **Evidence.** `src/collections/config.ts:138` (`refuseUnauthenticatedUserCreate`), registered at `config.ts:165`.
+- **Evidence.** `src/collections/config.ts:142` (`refuseUnauthenticatedUserCreate`), registered at `config.ts:169`.
 - **Fix.** `beforeOperation` refuses `create` unless the caller is a signed-in `experience_admin` or the seed (local API,
   `context.seedAdmin`), throwing Payload's `Forbidden`.
 - **Tests.** unit-security `F1 payload users: no self-registration; first-register with an empty users table is refused
@@ -44,7 +67,7 @@ they found something.
   in (e.g. dev sign-in, `/track`, any `/portal-api/*`).
 - **Evidence.** `src/lib/publicRateLimit.ts:14` (`rateLimited`). Callers: `src/portal/api.ts:38` (every handler
   route), auth routes (`auth/dev`, `auth/keycloak`, `auth/callback`), `demo/website/track`, and now the Payload auth
-  throttle (`config.ts:152`).
+  throttle (`config.ts:156`).
 - **Fix.** Past the cap, least-recently-used buckets that are not at their limit are evicted first.
 - **Test.** unit-security `F2 rate limiter: flooding new keys never resets a bucket that is being hit`.
 - **Residual.** Per-instance memory only; several instances each keep their own counts. A global limit belongs at the
@@ -91,7 +114,7 @@ they found something.
 - **Exploit path.** `maxLoginAttempts: 5` locks one account; it does not stop one client trying one common password
   against every admin/editor e-mail (spraying), nor flooding `forgot-password`. `/api` is outside the portal proxy, so no
   limiter applied.
-- **Evidence.** `src/collections/config.ts:152` (`throttleAuthOperations`), lockout config `config.ts:161`.
+- **Evidence.** `src/collections/config.ts:156` (`throttleAuthOperations`), lockout config `config.ts:165`.
 - **Fix.** `beforeOperation` on `users` throttles `login`, `forgotPassword`, `resetPassword` and `unlock` to 20 per 10
   minutes per client key (429).
 - **Tests.** unit-security `F6 Payload auth throttle …`, `Payload admin lockout: users auth locks an account for 15
