@@ -280,4 +280,68 @@ guard 5/5, DB as `portal_app` 32/32 (25 + 7), portal migrations 5/5 recorded, he
 production build `/auth/dev` 404/404 with no persona markup, e2e Chromium 35/35 (axe pages 68, id/test-id pages 68),
 e2e-m10 Chromium full 14/14, e2e-faults 3/3, e2e-m10 Firefox core 9/9, e2e-m10 WebKit core 9/9. M11 branches from here.
 
-## M11: Conversational discovery, outcome verification, engagement-to-outcome evidence, human workflows: in progress
+## M11: Conversational discovery, outcome verification, engagement-to-outcome evidence, human workflows, admin UI verification, website demo: items 1–6 green in CI (run 52882615514)
+
+Branch `m11`, draft PR #2. Items 7–10 (docker compose in CI, the 35 older e2e tests in Firefox and WebKit, the
+decision-register consolidation, the final matrix/review/merge) are not started here.
+
+**Items 1–4 (built earlier in M11):** conversational discovery (`/workspace/chat`, `?mode=chat`); outcome verification
+(`db/portal/006`, versioned results, return with a reason, reviewer rules in the database); the engagement-to-outcome
+evidence chain (observed association with stated denominators, DR-M11-3); assigned actions for human workflows
+(`db/portal/007`, demonstration routing DR-M11-4, append-only history, assignee-only moves).
+
+**Fixes in this pass:**
+- `moveAction` read the row with `SELECT … FOR UPDATE`, which applies the assignee-only UPDATE policy, so a person who
+  could see an action but not move it got 404 instead of 403. The row is now read without a lock, refused with 403 if
+  visible but not permitted, and locked (and re-checked) only for a permitted move. A row in another organisation is
+  still an identical 404.
+- Denials were audited inside the transaction their HttpError rolled back, so none persisted. `repo.tx` now remembers
+  the denials a transaction recorded and writes them again in a small transaction of their own after a rollback
+  (all services, not only actions). DB test: the customer's 403 and the outsider's 404 are each in `audit_events`, the
+  out-of-scope one without an organisation.
+- The DB test files ended with `process.exit(0)` in `after()`, which cut off the report of each file's **last** test:
+  CI showed 25/26, 7/8 and 9/10. The M10 baseline above ("DB 32/32 (25 + 7)") therefore missed two tests. Pools are now
+  closed instead. The hidden M10 test then failed: its approver-scope assertion listed Contoso and Northwind, but the
+  approver persona was always also assigned to Tailspin; it now checks against the persona's own memberships.
+
+**Item 5: real Payload admin UI verification (`scripts/e2e-admin.mjs`, CI job `e2e-admin`, Chromium).** The suite
+types into `/admin` forms and saves with Payload's own buttons; REST reads with the admin's session only check what the
+UI saved. It covers: admin login with the seeded admin (per-run password in CI); objective created as a draft and
+edited (two versions); the draft not live (not on `/`, `/explore/<key>` 404, not in REST without a session); a
+question set with a conditional branch (`visibleWhen`) in the array editor; the journey template (pathway roadmap);
+an in-app engagement template; an invalid rule (action type not allowed) refused with a visible error toast and the
+field flagged; the valid rule saved as a draft; simulation in the rule console with a custom synthetic context (draft
+selected only with drafts included; malformed context JSON refused); publish; **end to end with no code change**: the
+customer persona starts the new objective, the conditional question appears only for "resellers", the journey is
+pinned to the new question set and the overview shows the new banner from the new rule; rule versioning (a draft edit
+is not live, publishing makes version 2 live); rollback with Payload's native "Restore this version" (the first
+version's banner is live again; the restore runs the publish hook, so it is recorded as rule version 3, matching the
+rule console's rollback-as-new-version); a non-admin customer and the portal administrator persona both get the Payload
+login, and REST refuses rules and users (403); no console errors.
+- CSP, narrowly: Payload's JSON editor (Monaco) loaded from cdn.jsdelivr.net, which the admin CSP blocks, so every JSON
+  field stayed on a placeholder (run 52879730043: 4 blocked loads, 17 Monaco initialisation errors). Payload inlines
+  its own Monaco loader, so `loader.config()` cannot reach it; the admin provider `src/components/admin/MonacoLocal.tsx`
+  loads the copy already installed with Payload from `/vendor/monaco/vs` (copied by `scripts/vendor-monaco.mjs` on
+  install) into `window.monaco` before the admin renders, which Payload's loader then uses. The admin policy adds only
+  `worker-src 'self' blob:`; the default gravatar avatar (blocked by `img-src 'self'`) is replaced by Payload's built-in
+  one. No CDN is allowed. DR-M11-5; WORKFLOW G-CSP-ADMIN.
+- Drafts are now validated too (`versions.drafts.validate`), because drafts are simulated in the rule console.
+- "Journey template" here is the pathway (roadmap stages) linked to the objective: `journeyTemplateKey` on an objective
+  is still a stored key with one value (`standard`) and no collection behind it (known gap).
+
+**Item 6: website personalisation demo (`/demo/website`).** Labelled "Local integration demo — not the public
+website", not served when `PORTAL_ENV=production`. Same `wig_consent` cookie and `/track` contract; anonymous `wig_aid`
+only with consent, remembered in process memory only; never reads the portal session or writes the database; approved
+Payload variants with consent, the generic `default-catalogue` otherwise. e2e: consent absent, granted then withdrawn,
+denied (direct `/track` → 204, cross-origin → 403), and a signed-in person gets no `web:*` event and no name on the page.
+`docs/WEBSITE-PERSONALISATION.md` §6, DR-M11-6.
+
+**CI counts (run 52882615514):** all six jobs succeeded on `84ace8ec82a52636b7738ae253f5d36b0cd63132`: test 163714917685, e2e-admin
+163714917518, migration-snapshot 163714917857, static-analysis 163714917922, dependencies 163714917946, secrets-scan
+163714918059. From the test job log: unit 73/73 (unit, unit-m10, unit-m11 in one run), contract 27/27, guard 5/5,
+portal migrations 7/7 recorded, DB as `portal_app` 44/44 (db 26/26, db-m10 8/8, db-m11 10/10, every file's last test
+now reported), headers/CSP 174 passed 0 failed, production build `/auth/dev` 404/404 with no persona markup, e2e
+Chromium 35/35 (axe pages 68, id/test-id pages 68), e2e-m10 Chromium full 14/14, e2e-m11 Chromium 16/16 (12 items 1–4
++ 4 website demo), e2e-faults 3/3, e2e-m10 Firefox core 9/9, e2e-m10 WebKit core 9/9. From the e2e-admin job:
+e2e-admin Chromium 16/16, console 0 errors (2 expected 4xx lines from the non-admin refusals), self-hosted Monaco
+loader HTTP 200. Firefox and WebKit run only the e2e-m10 core subset (item 8 extends them).
