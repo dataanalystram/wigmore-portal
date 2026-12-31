@@ -403,6 +403,23 @@ await t('Console: no admin or portal page logged an error or an uncaught excepti
   expect(bad.length === 0, `${bad.length} console errors: ${bad.slice(0, 4).map((c) => `${c.url} ${c.text}`).join(' | ')}`)
 })
 
+// Security pass F11: Payload's auth cookie is HttpOnly + SameSite=Strict and is honoured only for the portal origin.
+await t('Admin cookie: HttpOnly SameSite=Strict, and a cookie-authenticated request from a foreign Origin is not signed in', async () => {
+  const c = await browser.newContext()
+  const r = await c.request.post('/api/users/login', { data: { email: EMAIL, password: PASSWORD }, headers: { 'content-type': 'application/json' } })
+  expect(r.status() === 200, `admin login: HTTP ${r.status()}`)
+  const sc = r.headersArray().filter((h) => h.name.toLowerCase() === 'set-cookie').map((h) => h.value).find((v) => /^payload-token=/.test(v)) ?? ''
+  expect(/httponly/i.test(sc) && /samesite=strict/i.test(sc), `payload-token cookie flags: ${sc.replace(/=[^;]+/, '=…')}`)
+  const same = await (await c.request.get('/api/users/me', { headers: { origin: BASE } })).json()
+  expect(same.user?.email === EMAIL, `same Origin: signed in (${same.user?.email ?? null})`)
+  const foreign = await (await c.request.get('/api/users/me', { headers: { origin: 'https://evil.example' } })).json()
+  expect(!foreign.user, `foreign Origin: not signed in (${foreign.user?.email ?? null})`)
+  const del = await c.request.delete('/api/packages?where[id][exists]=true', { headers: { origin: 'https://evil.example' } })
+  expect(del.status() >= 400, `foreign-Origin DELETE /api/packages with the admin cookie: HTTP ${del.status()}`)
+  console.log(`  admin cookie: ${sc.split(';').slice(1).map((x) => x.trim()).join('; ')}; foreign Origin me → ${JSON.stringify(foreign.user ?? null)}; DELETE → ${del.status()}`)
+  await c.close()
+})
+
 // Security pass: Payload admin lockout over the wire (users auth maxLoginAttempts 5 / lockTime 15 min). Runs last: it locks
 // the seeded admin, then unlocks it in this job's own database so a re-run starts clean.
 await t('Admin lockout: 5 wrong passwords lock the account; the right password is then refused until the lock is cleared', async () => {

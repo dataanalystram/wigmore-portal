@@ -162,7 +162,9 @@ export const throttleAuthOperations: CollectionBeforeOperationHook = ({ args, op
 }
 
 /** Payload admin lockout (security pass): 5 failed logins lock the account for 15 minutes. Asserted by unit-security and e2e-admin. */
-export const USERS_AUTH = { tokenExpiration: 8 * 3600, maxLoginAttempts: 5, lockTime: 15 * 60 * 1000 } as const
+export const USERS_AUTH = { tokenExpiration: 8 * 3600, maxLoginAttempts: 5, lockTime: 15 * 60 * 1000,
+  // F11: the Payload admin cookie is Secure on https origins and never sent on cross-site requests.
+  cookies: { secure: (process.env.PORTAL_ORIGIN ?? '').startsWith('https://'), sameSite: 'Strict' as const } }
 
 export const Users: CollectionConfig = {
   slug: 'users', auth: { ...USERS_AUTH },

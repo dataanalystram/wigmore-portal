@@ -44,6 +44,9 @@ test('Payload admin lockout: users auth locks an account for 15 minutes after 5 
   const auth = Users.auth as unknown as { maxLoginAttempts?: number; lockTime?: number }
   assert.equal(auth.maxLoginAttempts, 5)
   assert.equal(auth.lockTime, 15 * 60 * 1000)
+  const ck = (Users.auth as unknown as { cookies?: { sameSite?: string; secure?: boolean } }).cookies
+  assert.equal(ck?.sameSite, 'Strict', 'F11 admin cookie SameSite=Strict')
+  assert.equal(typeof ck?.secure, 'boolean', 'F11 admin cookie Secure decided by the origin')
   assert.ok((Users.hooks?.beforeOperation ?? []).includes(throttleAuthOperations), 'auth throttle hook registered')
   assert.ok((Users.hooks?.beforeOperation ?? []).includes(refuseUnauthenticatedUserCreate), 'F1 hook still registered')
 })
