@@ -248,7 +248,7 @@ delivery boundaries). Requirement-by-requirement status: `docs/COVERAGE-MATRIX.m
 | 52853576986 | 41d0b85 | `migration-snapshot` failed (expected: no snapshot yet), WebKit 8/9 | the same WebKit error moved to `/workspace/messages` (second failed attempt to avoid it) → documented WebKit difference; snapshot committed (d601224) |
 | 52855775438 | d601224 | `dependencies` failed; everything else green (m10 Chromium 14/14, Firefox 9/9, WebKit 9/9 with 0 prefetch lines) | new js-yaml advisory → lockfile patch; docs, inventory and screenshots |
 | **52858060005** | **47a058e** | **all green**: secrets-scan, dependencies, static-analysis, migration-snapshot, test (WebKit 0 prefetch lines) | final PR head evidence; inventory regenerated from its `interactions.json` (identical to 52855775438) |
-| see "M10 baseline" | merge of PR #1 (main) | recorded after the merge | merge of PR #1 |
+| **52863717093** | **4f36dde** (merge of PR #1, main) | **all green** | M10 baseline on main, see below |
 
 **Counts in run 52858060005 (job `test`):** unit 56/56, contract 27/27, guard 5/5, DB as `portal_app` 32/32 (25 + 7),
 headers/CSP 174/174, client bundle scan clean, e2e Chromium 35/35, e2e-m10 Chromium full 14/14, e2e-faults 3/3,
@@ -270,3 +270,14 @@ UNTESTED (reason):
 - Behind a real trusted proxy (`PORTAL_TRUSTED_PROXY=enabled`): unit-tested only.
 - The 35 older e2e tests in Firefox and WebKit: only the e2e-m10 core subset runs there.
 - `docker compose up`: no Docker in the sandbox; CI uses service containers.
+
+### M10 baseline (main)
+
+Main is at `4f36dde42c3d41da7abd3012cefc705974e110b6` (merge of PR #1). Push run **52863717093** on that commit: all
+five jobs succeeded (test 163651472780, static-analysis 163651473043, dependencies 163651473121, secrets-scan
+163651473203, migration-snapshot 163651473211). Counts from the log of job 163651472780: unit 56/56, contract 27/27,
+guard 5/5, DB as `portal_app` 32/32 (25 + 7), portal migrations 5/5 recorded, headers/CSP 174 passed 0 failed,
+production build `/auth/dev` 404/404 with no persona markup, e2e Chromium 35/35 (axe pages 68, id/test-id pages 68),
+e2e-m10 Chromium full 14/14, e2e-faults 3/3, e2e-m10 Firefox core 9/9, e2e-m10 WebKit core 9/9. M11 branches from here.
+
+## M11: Conversational discovery, outcome verification, engagement-to-outcome evidence, human workflows: in progress
