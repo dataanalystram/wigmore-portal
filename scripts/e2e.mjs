@@ -40,6 +40,8 @@ const EXPECTED_4XX = /^Failed to load resource: the server responded with a stat
 const WEBKIT_PREFETCH_ABORT = /^uncaught: \S*[?&]_rsc=[A-Za-z0-9_-]+ due to access control checks\.?$/
 // Browser-process crashes are failures; record where they happened (last main-frame URLs) so the report can say.
 const crashes = []
+// Browser-specific workarounds that changed HOW a step ran (not whether it was asserted); reported, listed as Partial.
+const partial = []
 function watch(page) {
   const trail = []
   page.on('framenavigated', (f) => { if (f === page.mainFrame()) { trail.push(f.url().replace(BASE, '')); if (trail.length > 4) trail.shift() } })
@@ -476,7 +478,15 @@ await t('Runner controls: text answer, back keeps the saved value, jump list, pr
   expect(await a.page.inputValue('[data-testid="answer-text"]') === 'Docebo', 'Back shows the saved text answer')
   await a.page.click('[data-testid="jump-lms_status"]'); await a.page.waitForFunction(() => document.querySelector('[data-testid="question-form"]')?.getAttribute('data-qid') === 'lms_status')
   expect(await a.page.locator('[data-testid="choice-other"] input').isChecked(), 'jump shows the saved choice')
-  await a.page.reload(); await a.page.waitForSelector('[data-testid="question-form"]')
+  // Full-document reload. WebKit only: Playwright 1.56.1's WebKit (26.0, build 2215) aborts the web process on the NEXT
+  // goto after page.reload() of a history entry made by history.pushState (Next's client navigation to /discover):
+  // upstream microsoft/playwright#37766 / #43949, fixed in WebKit/WebKit#53102, shipped from Playwright 1.57 (stack
+  // pinned to 1.56.1). Reproduced by scripts/webkit-crash-repro.mjs. On WebKit the reload is a goto of the same URL,
+  // which is also a full document load from the server; every assertion below still runs. Chromium and Firefox keep
+  // page.reload(). Recorded as Partial ("real reload on WebKit") in docs/COVERAGE-MATRIX.md, never as a pass of reload.
+  if (BROWSER === 'webkit') { await a.page.goto(a.page.url()); partial.push('Runner controls: WebKit reload step ran as goto(same URL), upstream WebKit 26 build 2215 reload crash') }
+  else await a.page.reload()
+  await a.page.waitForSelector('[data-testid="question-form"]')
   expect((await a.page.locator('.stepper-meta span').nth(1).textContent()).startsWith('3/'), 'after reload the three saved answers are counted')
   const saved = (await db.query(`SELECT value FROM portal.answers WHERE journey_id = $1 AND qid = 'other_platform'`, [id])).rows[0]
   expect(JSON.stringify(saved?.value) === '"Docebo"', `answer persisted server-side (${JSON.stringify(saved?.value)})`)
@@ -897,7 +907,8 @@ await t('Console: no page logged an error or an uncaught exception (expected 4xx
 })
 
 const passed = results.filter((r) => r.ok).length, failed = results.length - passed
-writeFileSync(RESULTS, JSON.stringify({ at: new Date().toISOString(), browser: BROWSER, base: BASE, crashes, passed, failed, results, axe: axeReport, ids: idReport, workflow: workflowEvidence, console: consoleLog }, null, 2))
-console.log(`\nE2E (${BROWSER}): ${passed} passed, ${failed} failed (${results.length} checks); axe pages ${axeReport.length}; id/test-id pages ${idReport.length}`)
+writeFileSync(RESULTS, JSON.stringify({ at: new Date().toISOString(), browser: BROWSER, base: BASE, crashes, partial, passed, failed, results, axe: axeReport, ids: idReport, workflow: workflowEvidence, console: consoleLog }, null, 2))
+console.log(`\nE2E (${BROWSER}): ${passed} passed, ${failed} failed (${results.length} checks); axe pages ${axeReport.length}; id/test-id pages ${idReport.length}${partial.length ? `; PARTIAL (workaround, not a pass of the original step): ${partial.length}` : ''}`)
+for (const p of partial) console.log(`  PARTIAL ${p}`)
 await browser.close(); await db.end()
 process.exit(failed ? 1 : 0)

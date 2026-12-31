@@ -326,6 +326,8 @@ jobs:
           set +e
           npx tsx src/seed/seed.ts > /dev/null; node scripts/e2e.mjs; R1=$?
           npx tsx src/seed/seed.ts > /dev/null; E2E_SUITE=core node scripts/e2e-m10.mjs; R2=$?
+          # Diagnostic only (never a gate, always exits 0): which ingredient crashes Playwright 1.56.1 WebKit on Linux.
+          if [ "$E2E_BROWSER" = webkit ]; then node scripts/webkit-crash-repro.mjs || echo "::warning::webkit-crash-repro did not finish"; fi
           kill $P; pkill -f 'next start' || true; pkill -f 'next-server' || true
           echo "legacy e2e on $E2E_BROWSER: exit $R1; m10 core on $E2E_BROWSER: exit $R2"
           [ $R1 -eq 0 ] && [ $R2 -eq 0 ] || { tail -n 60 /tmp/next-xb.log; exit 1; }
@@ -340,6 +342,8 @@ jobs:
             screenshots/m10/${{ matrix.browser }}/
             test-results/e2e-${{ matrix.browser }}.json
             test-results/e2e-m10-${{ matrix.browser }}*.json
+            test-results/e2e-${{ matrix.browser }}-console.json
+            test-results/webkit-crash-repro.json
 
   compose-smoke:
     # M11 item 7: docker-compose.yml (Postgres 17 + app) builds and serves on a stock GitHub-hosted runner.
