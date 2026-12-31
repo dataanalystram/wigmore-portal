@@ -108,7 +108,10 @@ async function addValues(page, path, values) {
   for (const v of values) { await input.click(); await input.fill(v); await page.keyboard.press('Enter') }
 }
 /** What the UI saved, read back with the admin's own session (draft=true: newest version, draft or not). */
-const doc = async (slug, id, draft = true) => (await admin.page.request.get(`/api/${slug}/${id}?depth=0&draft=${draft}`)).json()
+// Cookie-authenticated REST reads say where they come from, as a same-origin browser fetch does (Origin): Payload's csrf
+// allowlist (F11) refuses the admin cookie on a request with neither Origin nor Sec-Fetch-Site.
+const SAME = { headers: { origin: BASE } }
+const doc = async (slug, id, draft = true) => (await admin.page.request.get(`/api/${slug}/${id}?depth=0&draft=${draft}`, SAME)).json()
 
 // ---------------------------------------------------------------- portal persona helpers
 async function as(persona) {
@@ -132,7 +135,7 @@ await t('Admin login: the seeded experience administrator signs in to /admin and
   for (const label of ['Objectives', 'Question Sets', 'Pathways', 'Personalization Rules', 'Engagement Templates']) {
     expect(await admin.page.getByText(label, { exact: true }).filter({ visible: true }).count() > 0, `dashboard lists ${label}`)
   }
-  const me = await (await admin.page.request.get('/api/users/me')).json()
+  const me = await (await admin.page.request.get('/api/users/me', SAME)).json()
   expect(me.user?.email === EMAIL && me.user?.roles?.includes('experience_admin'), `signed in as the seeded admin (${me.user?.email})`)
 })
 
@@ -151,7 +154,7 @@ await t('Objective: created as a draft and edited in the admin form; the edit is
   await saveDraft(p, 'objectives')
   const d = await doc('objectives', S.objective)
   expect(d.title === TITLE && d.key === K.objective && d._status === 'draft', `saved draft: ${d.title} / ${d._status}`)
-  const v = await (await p.request.get(`/api/objectives/versions?where[parent][equals]=${S.objective}&limit=10&depth=0`)).json()
+  const v = await (await p.request.get(`/api/objectives/versions?where[parent][equals]=${S.objective}&limit=10&depth=0`, SAME)).json()
   expect(v.totalDocs >= 2, `two draft versions recorded (${v.totalDocs})`)
 })
 
@@ -238,7 +241,7 @@ await t('Invalid configuration is refused with a visible error: a rule whose act
   })
   expect(/\berror\b/.test(flagged.cls ?? '') || /not an allowed value/.test(flagged.msg), `action field flagged: ${JSON.stringify(flagged)}`)
   expect(/\/create$/.test(new URL(p.url()).pathname), `still on the create form (${p.url()})`)
-  const api = await (await p.request.get(`/api/personalization-rules?where[ruleId][equals]=${K.rule}&draft=true&depth=0`)).json()
+  const api = await (await p.request.get(`/api/personalization-rules?where[ruleId][equals]=${K.rule}&draft=true&depth=0`, SAME)).json()
   expect(Array.isArray(api.docs) && api.docs.length === 0, `no rule saved (REST found ${api.docs?.length})`)
 })
 
@@ -366,7 +369,7 @@ await t('Rollback with Payload\'s native versions: restoring the first published
   expect(rows >= 3, `versions list shows ${rows} rows`)
   await shot(p, 'admin-rule-versions')
   // The first PUBLISHED version (template = the new banner), found with the admin's session, restored in the UI.
-  const vs = await (await p.request.get(`/api/personalization-rules/versions?where[parent][equals]=${S.rule}&sort=createdAt&limit=50&depth=0`)).json()
+  const vs = await (await p.request.get(`/api/personalization-rules/versions?where[parent][equals]=${S.rule}&sort=createdAt&limit=50&depth=0`, SAME)).json()
   const v1 = vs.docs.find((v) => v.version?._status === 'published' && v.version?.action?.templateKey === K.template)
   expect(v1, `first published version found among ${vs.docs.length}`)
   await p.goto(`/admin/collections/personalization-rules/${S.rule}/versions/${v1.id}`)
@@ -412,6 +415,8 @@ await t('Admin cookie: HttpOnly SameSite=Strict, and a cookie-authenticated requ
   expect(/httponly/i.test(sc) && /samesite=strict/i.test(sc), `payload-token cookie flags: ${sc.replace(/=[^;]+/, '=…')}`)
   const same = await (await c.request.get('/api/users/me', { headers: { origin: BASE } })).json()
   expect(same.user?.email === EMAIL, `same Origin: signed in (${same.user?.email ?? null})`)
+  const bare = await (await c.request.get('/api/users/me')).json()
+  expect(!bare.user, `no Origin and no Sec-Fetch-Site (non-browser replay of the cookie): not signed in (${bare.user?.email ?? null})`)
   const foreign = await (await c.request.get('/api/users/me', { headers: { origin: 'https://evil.example' } })).json()
   expect(!foreign.user, `foreign Origin: not signed in (${foreign.user?.email ?? null})`)
   const del = await c.request.delete('/api/packages?where[id][exists]=true', { headers: { origin: 'https://evil.example' } })
