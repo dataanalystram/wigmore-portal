@@ -33,7 +33,7 @@ const adminEmail = process.env.SEED_ADMIN_EMAIL ?? 'ezra.quinn@example.test'
 const adminPw = process.env.SEED_ADMIN_PASSWORD
 if (adminPw) {
   const u = await payload.find({ collection: 'users', where: { email: { equals: adminEmail } }, limit: 1, overrideAccess: true })
-  if (!u.docs.length) await payload.create({ collection: 'users', data: { email: adminEmail, password: adminPw, roles: ['experience_admin'] } as never, overrideAccess: true })
+  if (!u.docs.length) await payload.create({ collection: 'users', data: { email: adminEmail, password: adminPw, roles: ['experience_admin'] } as never, overrideAccess: true, context: { seedAdmin: true } })
 }
 
 // ---------------- portal demo data (fictional) ----------------
@@ -137,8 +137,60 @@ await db.query(`UPDATE portal.proposals SET status = 'approved', approved_versio
 await db.query(`UPDATE portal.proposals SET status = 'accepted' WHERE id = $1`, [propT])
 const ms = [['Signal inventory and access', 'Data', 'wigmore', -25, 'done'], ['Health score live for pilot segment', 'Platform', 'joint', -3, 'in_progress'], ['Risk plays running', 'Adoption', 'customer', 12, 'planned'], ['Retention compared with baseline', 'Programme', 'joint', 40, 'planned']] as const
 for (const [i, [title, ws, side, due, status]] of ms.entries()) await db.query('INSERT INTO portal.milestones (journey_id, org_id, title, workstream, owner_side, due_date, status, sort) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)', [jTheo, tailspin, title, ws, side, ymd(due), status, i])
-await db.query(`INSERT INTO portal.outcomes (journey_id, org_id, metric, unit, direction, baseline, target, actual, period_start, period_end, evidence, is_demo) VALUES ($1,$2,'Gross revenue retention','%','increase',86,91,88.5,$3,$4,$5,true)`,
-  [jTheo, tailspin, ymd(-30), ymd(60), JSON.stringify([{ label: 'Quarterly renewal report (demo data)', recordedAt: ymd(-2), source: 'demo' }])])
+// M11 outcome verification (fictional history). GRR: v1 returned by the approver with a reason, v2 pending verification.
+// Manual review hours (lower is better): v1 verified, beyond target. The triggers in db/portal/006 run on these rows too.
+const asPrincipal = (p: string) => db.query(`SELECT set_config('portal.principal_id', $1, true)`, [p])
+const outcomeId = async (metric: string, unit: string, direction: string, baseline: number, target: number) => (await db.query(`INSERT INTO portal.outcomes (journey_id, org_id, metric, unit, direction, baseline, target, period_start, period_end, is_demo) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,true) RETURNING id`, [jTheo, tailspin, metric, unit, direction, baseline, target, ymd(-30), ymd(60)])).rows[0].id as string
+const result = async (o: string, version: number, actual: number, source: string, by: string, at: Date) => {
+  await asPrincipal(by)
+  await db.query(`INSERT INTO portal.outcome_versions (outcome_id, org_id, journey_id, version, kind, actual, source, created_by, created_at) VALUES ($1,$2,$3,$4,'result',$5,$6,$7,$8)`, [o, tailspin, jTheo, version, actual, source, by, at])
+  await db.query(`UPDATE portal.outcomes SET actual = $2, current_version = $3, status = 'result_recorded', evidence = evidence || $4::jsonb WHERE id = $1`, [o, actual, version, JSON.stringify([{ label: source, recordedAt: at.toISOString().slice(0, 10), source: 'demo' }])])
+  await ev(tailspin, jTheo, 'outcome_recorded', by, at, { outcome: o, version })
+}
+const evidenceFor = async (o: string, version: number, source: string, by: string, at: Date) => {
+  await asPrincipal(by)
+  await db.query(`INSERT INTO portal.outcome_versions (outcome_id, org_id, journey_id, version, kind, source, created_by, created_at) VALUES ($1,$2,$3,$4,'evidence',$5,$6,$7)`, [o, tailspin, jTheo, version, source, by, at])
+  await db.query(`UPDATE portal.outcomes SET status = 'evidence_submitted' WHERE id = $1`, [o]); await ev(tailspin, jTheo, 'outcome_evidence_submitted', by, at, { outcome: o, version })
+  await db.query(`UPDATE portal.outcomes SET status = 'verification_pending' WHERE id = $1`, [o]); await ev(tailspin, jTheo, 'outcome_verification_requested', by, at, { outcome: o, version })
+}
+const review = async (o: string, version: number, decision: 'verified' | 'returned', reason: string | null, at: Date) => {
+  await asPrincipal(avery)
+  await db.query(`INSERT INTO portal.outcome_verifications (outcome_id, org_id, journey_id, version, decision, reviewer, reason, at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, [o, tailspin, jTheo, version, decision, avery, reason, at])
+  await db.query(`UPDATE portal.outcomes SET status = $2, verified_version = CASE WHEN $2 = 'verified' THEN current_version ELSE verified_version END WHERE id = $1`, [o, decision])
+  await ev(tailspin, jTheo, decision === 'verified' ? 'outcome.verified' : 'outcome_returned', avery, at, { outcome: o, version })
+}
+const grr = await outcomeId('Gross revenue retention', '%', 'increase', 86, 91)
+await result(grr, 1, 87, 'Monthly renewal tracker (demo data)', theo, days(-9)); await evidenceFor(grr, 1, 'Tracker screenshot (demo data)', theo, days(-9))
+await review(grr, 1, 'returned', 'The tracker excludes downgrades; use the quarterly renewal report instead.', days(-7))
+await result(grr, 2, 88.5, 'Quarterly renewal report (demo data)', theo, days(-2)); await evidenceFor(grr, 2, 'Quarterly renewal report export (demo data)', theo, days(-2))
+const hrs = await outcomeId('Hours on manual risk reviews per week', 'hours', 'decrease', 12, 8)
+await result(hrs, 1, 6, 'CSM time log (demo data)', theo, days(-12)); await evidenceFor(hrs, 1, 'Time log export for four weeks (demo data)', theo, days(-12))
+await review(hrs, 1, 'verified', null, days(-10))
+
+// M11 item 3: a fictional engagement-to-outcome chain (decision → impression → interaction → measured → verified).
+// Fixed demo correlation ids so tests and screenshots can point at them; the rule versions are read from Payload.
+const ruleVersion = async (ruleId: string) => Number(((await payload.find({ collection: 'personalization-rules' as never, where: { ruleId: { equals: ruleId } } as never, limit: 1, overrideAccess: true })).docs[0] as { ruleVersion?: number } | undefined)?.ruleVersion ?? 1)
+const DEMO_CHAIN = { shownClicked: '00000000-0000-4000-8000-00000000c001', shownDismissed: '00000000-0000-4000-8000-00000000c002', notShown: '00000000-0000-4000-8000-00000000c003' }
+const chainDecision = async (corr: string, orgId: string, journeyId: string, trigger: string, ruleId: string, slot: string | null, by: string, at: Date) => db.query(
+  `INSERT INTO portal.decision_logs (org_id, journey_id, correlation_id, trigger, rule_id, rule_version, outcome, action, reason, actor, at) VALUES ($1,$2,$3,$4,$5,$6,'selected',$7,$8,$9,$10)`,
+  [orgId, journeyId, corr, trigger, ruleId, await ruleVersion(ruleId), JSON.stringify({ type: slot ? 'show_engagement' : 'notify_reviewer' }), JSON.stringify({ reason: 'seeded demonstration decision (fictional)', slot, evaluated: [] }), by, at])
+const engagementEvent = (kind: string, corr: string, ruleId: string, by: string, at: Date) => ev(tailspin, jTheo, `engagement_${kind}`, by, at, { ruleId, correlationId: corr, placement: 'banner', templateKey: 'banner-journey-deliver' })
+await chainDecision(DEMO_CHAIN.shownClicked, tailspin, jTheo, 'portal_visit', 'journey-deliver-banner', 'banner', theo, days(-14))
+await engagementEvent('impression', DEMO_CHAIN.shownClicked, 'journey-deliver-banner', theo, days(-14)); await engagementEvent('clicked', DEMO_CHAIN.shownClicked, 'journey-deliver-banner', theo, days(-14))
+await chainDecision(DEMO_CHAIN.shownDismissed, tailspin, jTheo, 'portal_visit', 'journey-deliver-banner', 'banner', theo, days(-6))
+await engagementEvent('impression', DEMO_CHAIN.shownDismissed, 'journey-deliver-banner', theo, days(-6)); await engagementEvent('dismissed', DEMO_CHAIN.shownDismissed, 'journey-deliver-banner', theo, days(-6))
+await chainDecision(DEMO_CHAIN.notShown, contoso, jC2, 'proposal_submitted', 'proposal-review-notify', null, cora, days(-2))
+
+// M11 item 4: assigned actions under demonstration routing (fictional): a commercial review, an outcome verification and a help request.
+const assign = async (orgId: string, journeyId: string, kind: string, subject: string, version: number | null, assignee: string, by: string, due: number, at: Date) => {
+  await asPrincipal(by)
+  const id = (await db.query(`INSERT INTO portal.assigned_actions (org_id, journey_id, kind, subject_id, subject_version, assignee, due_date, dedupe_key, created_by, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+    [orgId, journeyId, kind, subject, version, assignee, ymd(due), `seed:${kind}:${subject}:${assignee}`, by, at])).rows[0].id
+  await db.query(`INSERT INTO portal.assigned_action_history (action_id, org_id, journey_id, from_status, to_status, note, actor, at) VALUES ($1,$2,$3,NULL,'open','Routed (demonstration routing)',$4,$5)`, [id, orgId, journeyId, by, at])
+}
+await assign(contoso, jC2, 'commercial_review', prop, 1, avery, cora, 1, days(-2))
+await assign(tailspin, jTheo, 'outcome_verification', grr, 2, avery, theo, 3, days(-2))
+await assign(contoso, jSam, 'help_request', jSam, null, cora, sam, 1, days(-1))
 await db.query(`INSERT INTO portal.outcomes (journey_id, org_id, metric, unit, direction, baseline, target, actual, period_start, period_end, is_demo) VALUES ($1,$2,'Days of warning before a churn risk','days','increase',7,30,NULL,$3,$4,true)`, [jTheo, tailspin, ymd(-30), ymd(60)])
 await db.query('COMMIT')
 await db.end()

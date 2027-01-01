@@ -6,6 +6,7 @@
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
 import pg from 'pg'
+import { appPool } from '../src/db/pool'
 import { resolvePrincipal, withActor } from '../src/db/withActor'
 import * as repo from '../src/portal/repo'
 import * as svc from '../src/portal/services'
@@ -37,7 +38,9 @@ before(async () => {
   ids.contosoProp = (await owner.query('SELECT id FROM portal.proposals WHERE journey_id = $1', [ids.contosoMig])).rows[0].id
   ids.theoProp = (await owner.query('SELECT id FROM portal.proposals WHERE journey_id = $1', [ids.theo])).rows[0].id
 })
-after(async () => { await owner.end(); await app.end(); process.exit(0) })
+// No process.exit() here: exiting in after() cut off the report of each file's LAST test (CI showed 25/26, 7/8, 9/10).
+// Closing the pools lets the process end on its own; an unref'd timer only ends a stuck process, keeping the runner's exit code.
+after(async () => { await owner.end(); await app.end(); await appPool().end().catch(() => {}); setTimeout(() => process.exit(process.exitCode ?? 0), 5000).unref() })
 
 // ---------------- RLS as the non-privileged role
 test('rls: portal_app is not superuser and cannot bypass RLS', async () => {
@@ -227,4 +230,14 @@ test('workflow: a repeated execution with the same idempotency key does nothing 
 test('pilot metrics: computed from timestamps only (no assumed baselines)', async () => {
   const m = await withActor({ principalId: actors.cora.principalId, orgIds: actors.cora.orgIds, journeyIds: [] }, (t) => repo.pilotMetrics(t), app)
   assert.ok(m.journeys >= 2); assert.ok('avg_discovery_minutes' in m)
+})
+
+test('pool: the portal_app pool bounds statements and idle transactions (15 s); a runaway query is cancelled', async () => {
+  const c = await appPool().connect()
+  try {
+    const st = (await c.query('SHOW statement_timeout')).rows[0].statement_timeout
+    const it = (await c.query('SHOW idle_in_transaction_session_timeout')).rows[0].idle_in_transaction_session_timeout
+    assert.equal(st, '15s'); assert.equal(it, '15s')
+    await assert.rejects(c.query('SELECT pg_sleep(16)'), /statement timeout/i)
+  } finally { c.release() }
 })

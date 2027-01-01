@@ -10,6 +10,7 @@ import { getActor } from '../auth/actor'
 import { origin, readSessionToken, SESSION_COOKIE } from '../auth/session'
 import { clientKey, rateLimited } from '../lib/publicRateLimit'
 import { scrubText } from '../lib/logRedact'
+import { securityEvent } from '../lib/securityLog'
 import { HttpError } from './services'
 import type { Actor } from './types'
 
@@ -18,20 +19,31 @@ export function sameOrigin(req: Request): boolean {
   const o = req.headers.get('origin')
   return !!o && o !== 'null' && o === origin()
 }
+/**
+ * Security log line for a request refused before it reached a service (security pass, docs/SECURITY.md §6): the route
+ * with ids replaced, the status and reason, and the salted client-key hash. No body, no cookie, no address, no names.
+ * Refusals inside a service (403/404 on a resource) are written to portal.audit_events instead (repo.audit).
+ */
+export function refused(req: Request, status: number, reason: string, key?: string) {
+  const route = new URL(req.url).pathname.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, ':id').slice(0, 120)
+  securityEvent('portal.refused', { status, reason, route, client: key ?? null })
+}
 export function handler<T, P = Record<string, string>>(schema: V<T>, fn: (a: Actor | null, body: T, params: P) => Promise<unknown>, opts: Opts = {}) {
   return async (req: NextRequest, ctx: { params: Promise<P> }) => {
-    if (!sameOrigin(req)) return NextResponse.json({ error: 'Cross-origin request refused.' }, { status: 403 })
-    if (!(req.headers.get('content-type') ?? '').startsWith('application/json')) return NextResponse.json({ error: 'JSON body required.' }, { status: 415 })
+    const no = (status: number, reason: string, body: Record<string, unknown>, key?: string) => { refused(req, status, reason, key); return NextResponse.json(body, { status }) }
+    if (!sameOrigin(req)) return no(403, 'origin', { error: 'Cross-origin request refused.' })
+    if (!(req.headers.get('content-type') ?? '').startsWith('application/json')) return no(415, 'content-type', { error: 'JSON body required.' })
     const lim = opts.limit ?? { max: 120, windowMs: 60_000 }
     const principal = (await readSessionToken(req.cookies.get(SESSION_COOKIE)?.value))?.sub ?? null
-    if (rateLimited(`${new URL(req.url).pathname.split('/').slice(0, 3).join('/')}:${clientKey(req.headers, principal)}`, lim.max, lim.windowMs)) return NextResponse.json({ error: 'Too many requests. Try again shortly.' }, { status: 429 })
+    const key = clientKey(req.headers, principal)
+    if (rateLimited(`${new URL(req.url).pathname.split('/').slice(0, 3).join('/')}:${key}`, lim.max, lim.windowMs)) return no(429, 'rate-limit', { error: 'Too many requests. Try again shortly.' }, key)
     const actor = await getActor()
-    if (!actor && !opts.public) return NextResponse.json({ error: 'Sign in to continue.' }, { status: 401 })
-    if (Number(req.headers.get('content-length') ?? 0) > MAX_BODY_BYTES) return NextResponse.json({ error: 'Request too large.' }, { status: 413 })
+    if (!actor && !opts.public) return no(401, 'signed-out', { error: 'Sign in to continue.' }, key)
+    if (Number(req.headers.get('content-length') ?? 0) > MAX_BODY_BYTES) return no(413, 'too-large', { error: 'Request too large.' }, key)
     let raw: unknown
-    try { const text = await req.text(); if (text.length > MAX_BODY_BYTES) return NextResponse.json({ error: 'Request too large.' }, { status: 413 }); raw = JSON.parse(text) } catch { return NextResponse.json({ error: 'Invalid JSON.' }, { status: 400 }) }
+    try { const text = await req.text(); if (text.length > MAX_BODY_BYTES) return no(413, 'too-large', { error: 'Request too large.' }, key); raw = JSON.parse(text) } catch { return no(400, 'bad-json', { error: 'Invalid JSON.' }, key) }
     const parsed = safeParse(schema, raw)
-    if (!parsed.success) return NextResponse.json({ error: 'The request was not valid.', field: parsed.issue.split(':')[0] }, { status: 422 })
+    if (!parsed.success) return no(422, 'schema', { error: 'The request was not valid.', field: parsed.issue.split(':')[0] }, key)
     try {
       return NextResponse.json((await fn(actor, parsed.data, await ctx.params)) ?? { ok: true })
     } catch (e) {

@@ -7,6 +7,7 @@
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
 import pg from 'pg'
+import { appPool } from '../src/db/pool'
 import { resolvePrincipal } from '../src/db/withActor'
 import * as svc from '../src/portal/services'
 import * as eng from '../src/portal/engagement'
@@ -32,7 +33,9 @@ before(async () => {
   ids.theo = await j('Tailspin Software', 'reduce-churn')
   ids.mara = await j('Fabrikam Health', 'migrate-platform')
 })
-after(async () => { await owner.end(); process.exit(0) })
+// No process.exit() here: exiting in after() cut off the report of each file's LAST test (CI showed 25/26, 7/8, 9/10).
+// Closing the pools lets the process end on its own; an unref'd timer only ends a stuck process, keeping the runner's exit code.
+after(async () => { await owner.end(); await appPool().end().catch(() => {}); setTimeout(() => process.exit(process.exitCode ?? 0), 5000).unref() })
 
 test('engagement: each persona overview selects in-app engagements by rule and records one impression per shown engagement with its correlation id', async () => {
   const before = (await owner.query(`SELECT count(*)::int n FROM portal.journey_events WHERE event = 'engagement_impression' AND actor = $1`, [actors.sam.principalId])).rows[0].n
@@ -135,7 +138,12 @@ test('evidence: tenant-safe by RLS: consultant sees only delegated organisations
   const orgs = new Set(c.rows.map((r) => r.org_name).filter(Boolean))
   assert.ok(orgs.size >= 1 && [...orgs].every((o) => o === 'Contoso Analytics'), `consultant orgs: ${[...orgs].join(', ')}`)
   const a = await eng.evidence(actors.avery, { days: 30 })
-  assert.ok([...new Set(a.rows.map((r) => r.org_name).filter(Boolean))].every((o) => ['Contoso Analytics', 'Northwind Learning'].includes(o)))
+  // The approver's scope is every organisation it is assigned to (seed: Contoso, Northwind and Tailspin). Checked against the
+  // memberships themselves, so the assertion follows the seed instead of a hand-kept list (it was stale and went unreported).
+  const averyOrgs = (await owner.query(`SELECT o.name FROM portal.organizations o WHERE o.id = ANY($1::uuid[])`, [actors.avery.orgIds])).rows.map((r) => r.name as string)
+  assert.ok(averyOrgs.length >= 1 && !averyOrgs.includes('Fabrikam Health'), `approver scope: ${averyOrgs.join(', ')}`)
+  const seen = [...new Set(a.rows.map((r) => r.org_name).filter(Boolean))] as string[]
+  assert.ok(seen.every((o) => averyOrgs.includes(o)), `approver evidence orgs ${seen.join(', ')} outside scope ${averyOrgs.join(', ')}`)
   const z = await eng.evidence(actors.ezra, { days: 30 })
   assert.ok(z.rows.every((r) => r.journey_id === null && r.org_name === null), 'administrator: organisation-less rows only')
   for (const k of ['sam', 'priya', 'pat']) assert.equal(await status(eng.evidence(actors[k], {})), 403)

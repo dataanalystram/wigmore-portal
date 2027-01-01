@@ -27,11 +27,20 @@ const EXPECTED_4XX = /^(Failed to load resource: the server responded with a sta
 // Next.js RSC prefetch (`?_rsc=`) cancelled by navigation as an uncaught "… due to access control checks." error. Counted
 // and written to the console result file, never silently dropped; WebKit only, that exact shape only. Real Safari: UNTESTED.
 const WEBKIT_PREFETCH_ABORT = /^uncaught: \S*[?&]_rsc=[A-Za-z0-9_-]+ due to access control checks\.?$/
+// Documented harness allowance (security pass F7, docs/SECURITY-REVIEW.md): in WebKit only, Playwright's screenshotter
+// appends a <style> to the page (playwright-core src/server/screenshotter.ts inPagePrepareForScreenshots: "In WebKit, sync
+// the animations" + caret/animation styles); Chromium and Firefox run it in an isolated world the page's CSP does not
+// cover. The portal's style-src-elem (nonce, no 'unsafe-inline') correctly refuses it. Counted only when the line is the
+// exact CSP stylesheet refusal AND arrived while a screenshot was being taken (shot() window); listed in the console
+// result file. The same refusal at any other time is a failure. The "CSP: no securitypolicyviolation" test proves the
+// pages themselves violate nothing when no screenshot is taken.
+const WEBKIT_SHOT_CSP = /^Refused to apply a stylesheet because its hash, its nonce, or 'unsafe-inline' does not appear in the style-src directive/
+let shooting = 0
 const newContext = browser.newContext.bind(browser)
 browser.newContext = async (o) => {
   const c = await newContext(o)
   c.on('page', (page) => {
-    page.on('console', (m) => { if (m.type() === 'error') consoleLog.push({ url: page.url(), text: m.text().slice(0, 400) }) })
+    page.on('console', (m) => { if (m.type() === 'error') consoleLog.push({ url: page.url(), text: m.text().slice(0, 400), duringScreenshot: shooting > 0 }) })
     page.on('pageerror', (e) => consoleLog.push({ url: page.url(), text: `uncaught: ${String(e?.message ?? e).slice(0, 400)}` }))
   })
   return c
@@ -60,7 +69,7 @@ async function axe(page, label) {
   const dupT = await page.evaluate(() => { const c = {}; document.querySelectorAll('[data-testid]').forEach((e) => { const k = e.getAttribute('data-testid'); c[k] = (c[k] ?? 0) + 1 }); return Object.entries(c).filter(([, n]) => n > 1).map(([k]) => k) })
   expect(dupT.length === 0, `${label}: duplicate data-testid ${dupT.join(', ')}`)
 }
-const shot = async (page, name, full = false) => { if (full) await page.evaluate(() => window.scrollTo(0, 0)); await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: full, animations: 'disabled' }) }
+const shot = async (page, name, full = false) => { if (full) await page.evaluate(() => window.scrollTo(0, 0)); shooting++; try { await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: full, animations: 'disabled' }); await page.waitForTimeout(150) } finally { shooting-- } }
 const attr = (page, sel, a) => page.locator(sel).first().getAttribute(a, { timeout: 10000 }).catch(() => null)
 const count = async (sql, p) => (await db.query(sql, p)).rows[0].n
 const consentCookie = (performance) => {
@@ -406,8 +415,10 @@ await t('Responsive: engagement components, the evidence view and the rule previ
 
 await t('Console: no page logged an error or an uncaught exception (expected 4xx resource lines counted separately)', async () => {
   const aborted = BROWSER === 'webkit' ? consoleLog.filter((c) => WEBKIT_PREFETCH_ABORT.test(c.text)) : []
-  const bad = consoleLog.filter((c) => !EXPECTED_4XX.test(c.text) && !aborted.includes(c))
-  writeFileSync(`test-results/e2e-m10-${BROWSER}-console.json`, JSON.stringify({ expected4xx: consoleLog.length - bad.length - aborted.length, webkitPrefetchAborts: aborted, errors: bad }, null, 2))
+  const shotCsp = BROWSER === 'webkit' ? consoleLog.filter((c) => c.duringScreenshot && WEBKIT_SHOT_CSP.test(c.text)) : []
+  const bad = consoleLog.filter((c) => !EXPECTED_4XX.test(c.text) && !aborted.includes(c) && !shotCsp.includes(c))
+  writeFileSync(`test-results/e2e-m10-${BROWSER}-console.json`, JSON.stringify({ expected4xx: consoleLog.length - bad.length - aborted.length - shotCsp.length, webkitPrefetchAborts: aborted, webkitScreenshotStyleRefusals: shotCsp, errors: bad }, null, 2))
+  if (shotCsp.length) console.log(`       documented WebKit harness difference: ${shotCsp.length} Playwright screenshot-injected <style> refused by the CSP (listed in the console result file)`)
   if (aborted.length) console.log(`       documented WebKit difference: ${aborted.length} cancelled RSC prefetch(es) reported as "access control checks" (listed in the console result file)`)
   expect(bad.length === 0, `${bad.length} console errors: ${bad.slice(0, 4).map((c) => `${c.url} ${c.text}`).join(' | ')}`)
 }, { core: true })

@@ -19,6 +19,9 @@ function common(path, r) {
   expect(h('x-frame-options') === 'DENY', `${path}: X-Frame-Options DENY (${h('x-frame-options')})`)
   expect(/camera=\(\)/.test(h('permissions-policy') ?? ''), `${path}: Permissions-Policy (${h('permissions-policy')})`)
   expect(h('cross-origin-opener-policy') === 'same-origin', `${path}: Cross-Origin-Opener-Policy same-origin (${h('cross-origin-opener-policy')})`)
+  expect(h('cross-origin-resource-policy') === 'same-origin', `${path}: Cross-Origin-Resource-Policy same-origin (${h('cross-origin-resource-policy')})`)
+  expect(h('x-permitted-cross-domain-policies') === 'none', `${path}: X-Permitted-Cross-Domain-Policies none (${h('x-permitted-cross-domain-policies')})`)
+  expect(/usb=\(\)/.test(h('permissions-policy') ?? '') && /display-capture=\(\)/.test(h('permissions-policy') ?? ''), `${path}: Permissions-Policy also denies usb and display-capture`)
   expect(!h('x-powered-by'), `${path}: no X-Powered-By (${h('x-powered-by')})`)
   const csp = h('content-security-policy')
   const d = directives(csp)
@@ -39,10 +42,16 @@ async function portalPage(path, wantStatus) {
   expect(!!nonce && nonce.length >= 16, `${path}: script-src carries a nonce`)
   expect(script.includes("'strict-dynamic'"), `${path}: script-src 'strict-dynamic'`)
   expect(!script.includes("'unsafe-inline'"), `${path}: no script 'unsafe-inline' (${script.join(' ')})`)
+  // Security pass F7: <style> elements need 'self' or the nonce; only style ATTRIBUTES may be inline.
+  const styleElem = d['style-src-elem'] ?? []
+  expect(styleElem.length > 0 && !styleElem.includes("'unsafe-inline'") && styleElem.includes(`'nonce-${nonce}'`), `${path}: style-src-elem without 'unsafe-inline', with the response nonce (${styleElem.join(' ')})`)
+  expect((d['style-src-attr'] ?? []).join(' ') === "'unsafe-inline'", `${path}: style-src-attr 'unsafe-inline' only (${(d['style-src-attr'] ?? []).join(' ')})`)
   const html = await r.text()
   const tags = html.match(/<script\b[^>]*>/g) ?? []
   const bare = tags.filter((t) => !t.includes(`nonce="${nonce}"`))
   expect(tags.length > 0 && bare.length === 0, `${path}: all ${tags.length} <script> tags carry the response nonce (${bare.length} without: ${bare.slice(0, 2).join(' ')})`)
+  const styles = (html.match(/<style\b[^>]*>/g) ?? []).filter((t) => !t.includes(`nonce="${nonce}"`))
+  expect(styles.length === 0, `${path}: no inline <style> element without the nonce (${styles.length}: ${styles.slice(0, 2).join(' ')})`)
   return nonce
 }
 

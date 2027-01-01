@@ -1,6 +1,7 @@
-import type { CollectionConfig, Field } from 'payload'
+import { APIError, Forbidden, type CollectionBeforeOperationHook, type CollectionConfig, type Field } from 'payload'
 import { safeParse, v, type V } from '../lib/validate'
 import { adminField, hasRole, isAdmin, isEditorOrAdmin, publishedOrStaff, runtimeOrStaff } from '../access/payloadAccess'
+import { clientKey, rateLimited } from '../lib/publicRateLimit'
 import { ALLOWED_ACTIONS, CHANNELS, PLACEMENTS, TRIGGERS } from '../engine/decision'
 
 const OPS = ['eq', 'neq', 'in', 'includes', 'answered', 'unknown', 'gt', 'gte', 'lt', 'lte', 'exists'] as const
@@ -31,9 +32,15 @@ const key: Field = { name: 'key', type: 'text', required: true, unique: true, in
 const ontologyRef: Field = { name: 'ontologyRef', type: 'text', admin: { position: 'sidebar', description: 'Reference to the Axiom ontology concept. Placeholder until the ontology owner confirms names (Requires Mark).' } }
 const owner: Field = { name: 'owner', type: 'text', admin: { position: 'sidebar' } }
 const configCollection = (c: Omit<CollectionConfig, 'versions' | 'access'> & { access?: CollectionConfig['access'] }): CollectionConfig => ({
-  versions: { drafts: true, maxPerDoc: 50 },
+  // validate: drafts are validated too, so an invalid condition or action is refused on Save draft, not only on publish
+  // (a draft is simulated in the rule console, so it must be well formed). M11 item 5.
+  versions: { drafts: { validate: true }, maxPerDoc: 50 },
+  ...c,
+  // Security pass F10: `access` must come AFTER `...c`. It used to come before, so a collection that overrode one operation
+  // (`access: { read: runtimeOrStaff }`) replaced the whole object, and Payload's default for the missing operations
+  // (any signed-in Payload user) let an editor create, update and delete rules, templates and packages.
   access: { read: publishedOrStaff, create: isAdmin, update: isAdmin, delete: isAdmin, readVersions: isAdmin, ...c.access },
-  ...c, admin: { group: 'Experience', ...c.admin },
+  admin: { group: 'Experience', ...c.admin },
 })
 
 export const Objectives = configCollection({
@@ -124,8 +131,44 @@ export const Packages = configCollection({
     { name: 'lines', type: 'array', fields: [{ name: 'activity', type: 'text', required: true }, { name: 'days', type: 'number', required: true, min: 0 }, { name: 'dayRateEur', type: 'number', required: true, min: 0 }] }],
 })
 
+/**
+ * No self-registration, not even the first user (security pass, docs/SECURITY-REVIEW.md F1). Payload's first-register
+ * (`POST /api/users/first-register`, the /admin/create-first-user form) creates a user with overrideAccess while the
+ * users table is empty, which bypasses `create: isAdmin` and the roles field access. On any deployment whose seed did not
+ * create the admin (SEED_ADMIN_PASSWORD unset: the CI test job, docker compose, README path B) anyone who reached /admin
+ * could make themselves an experience_admin. A user is now created only by a signed-in experience_admin, or by the seed
+ * (local API, context.seedAdmin).
+ */
+export const refuseUnauthenticatedUserCreate: CollectionBeforeOperationHook = ({ args, operation, req }) => {
+  if (operation === 'create' && !hasRole(req.user, 'experience_admin') && req.context?.seedAdmin !== true) throw new Forbidden(req.t)
+  return args
+}
+
+/**
+ * Per-client throttle on Payload's unauthenticated auth operations (security pass F6). maxLoginAttempts/lockTime lock ONE
+ * account after 5 failures; it does not stop one client spraying a common password across many accounts, or flooding
+ * forgot-password. Key: the salted client hash (src/lib/publicRateLimit.ts clientKey: a trusted proxy's address, else one
+ * shared bucket for direct traffic, which fails closed). Best-effort per instance; a global limit is an edge control
+ * (Requires Mark).
+ */
+export const AUTH_OP_LIMIT = { max: 20, windowMs: 10 * 60 * 1000 }
+const THROTTLED_AUTH_OPS = new Set(['login', 'forgotPassword', 'resetPassword', 'unlock'])
+export const throttleAuthOperations: CollectionBeforeOperationHook = ({ args, operation, req }) => {
+  if (THROTTLED_AUTH_OPS.has(operation)) {
+    const headers = req.headers instanceof Headers ? req.headers : new Headers()
+    if (rateLimited(`payload-auth:${clientKey(headers, null)}`, AUTH_OP_LIMIT.max, AUTH_OP_LIMIT.windowMs)) throw new APIError('Too many attempts. Try again later.', 429)
+  }
+  return args
+}
+
+/** Payload admin lockout (security pass): 5 failed logins lock the account for 15 minutes. Asserted by unit-security and e2e-admin. */
+export const USERS_AUTH = { tokenExpiration: 8 * 3600, maxLoginAttempts: 5, lockTime: 15 * 60 * 1000,
+  // F11: the Payload admin cookie is Secure on https origins and never sent on cross-site requests.
+  cookies: { secure: (process.env.PORTAL_ORIGIN ?? '').startsWith('https://'), sameSite: 'Strict' as const } }
+
 export const Users: CollectionConfig = {
-  slug: 'users', auth: { tokenExpiration: 8 * 3600, maxLoginAttempts: 5, lockTime: 15 * 60 * 1000 },
+  slug: 'users', auth: { ...USERS_AUTH },
+  hooks: { beforeOperation: [throttleAuthOperations, refuseUnauthenticatedUserCreate] },
   admin: { useAsTitle: 'email', group: 'Administration' },
   access: { read: ({ req }) => (hasRole(req.user, 'experience_admin') ? true : req.user ? { id: { equals: req.user.id } } : false), create: isAdmin, update: isAdmin, delete: isAdmin, admin: ({ req }) => hasRole(req.user, 'experience_admin', 'editor') },
   fields: [{ name: 'roles', type: 'select', hasMany: true, required: true, defaultValue: ['editor'], options: ['experience_admin', 'editor'], access: { update: adminField, create: adminField }, saveToJWT: true }],

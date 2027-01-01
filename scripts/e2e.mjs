@@ -1,20 +1,27 @@
 /**
- * End-to-end scenarios in real Chromium against `next start` (dev-persona build profile), plus axe, three
+ * End-to-end scenarios (the legacy suite, 35 checks) against `next start` (dev-persona build profile), plus axe, three
  * breakpoints, reduced motion, duplicate-id / critical test-id crawler and preview screenshots.
  * Needs: BASE (default http://localhost:3000), DATABASE_URI (owner; only to look up seeded ids / age a journey).
- * Writes test-results/e2e.json and screenshots/preview/*.png. Exit code 1 if any check fails.
+ * E2E_BROWSER=chromium|firefox|webkit (default chromium; M11 item 8 runs the full suite on all three in CI).
+ * Playwright's WebKit build on Linux is NOT Safari: a WebKit pass says nothing about Safari on macOS/iOS (UNTESTED).
+ * Writes test-results/e2e.json (Chromium) or test-results/e2e-<browser>.json and screenshots/preview[-<browser>]/*.png.
+ * Exit code 1 if any check fails.
  */
-import { chromium } from 'playwright'
+import { chromium, firefox, webkit } from 'playwright'
 import AxeBuilder from '@axe-core/playwright'
 import pg from 'pg'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 
 const BASE = process.env.BASE ?? 'http://localhost:3000'
-const SHOTS = 'screenshots/preview'
+const BROWSER = process.env.E2E_BROWSER ?? 'chromium'
+const engine = { chromium, firefox, webkit }[BROWSER]
+if (!engine) throw new Error(`unknown E2E_BROWSER ${BROWSER}`)
+const SHOTS = BROWSER === 'chromium' ? 'screenshots/preview' : `screenshots/preview-${BROWSER}`
+const RESULTS = BROWSER === 'chromium' ? 'test-results/e2e.json' : `test-results/e2e-${BROWSER}.json`
 mkdirSync(SHOTS, { recursive: true }); mkdirSync('test-results', { recursive: true })
 const db = new pg.Pool({ connectionString: process.env.DATABASE_URI })
-const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {})
+const browser = await engine.launch(BROWSER === 'chromium' && process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {})
 const results = []
 const axeReport = []
 const idReport = []
@@ -26,8 +33,42 @@ const future = new Date(Date.now() + 120 * 86400000).toISOString().slice(0, 10)
 // are recorded and counted, never failed on. Anything else fails the final "Console" check.
 const consoleLog = []
 const EXPECTED_4XX = /^Failed to load resource: the server responded with a status of 4\d\d/
+// Documented browser-specific allowance, identical to scripts/e2e-m10.mjs (M10, docs/COVERAGE-MATRIX.md R8.4): Playwright's
+// WebKit on Linux reports a Next.js RSC prefetch (`?_rsc=`) cancelled by navigation as an uncaught "… due to access
+// control checks." error. WebKit only, that exact shape only; counted and listed in test-results/e2e-webkit-console.json,
+// never dropped silently. Real Safari: UNTESTED.
+const WEBKIT_PREFETCH_ABORT = /^uncaught: \S*[?&]_rsc=[A-Za-z0-9_-]+ due to access control checks\.?$/
+// Documented harness allowance (security pass F7, docs/SECURITY-REVIEW.md): in WebKit only, Playwright's screenshotter
+// appends a <style> to the page (playwright-core src/server/screenshotter.ts inPagePrepareForScreenshots: "In WebKit, sync
+// the animations" + caret/animation styles); Chromium and Firefox run it in an isolated world the page's CSP does not
+// cover. The portal's style-src-elem (nonce, no 'unsafe-inline') correctly refuses it. Counted only when the line is the
+// exact CSP stylesheet refusal AND arrived while a screenshot was being taken (shot() window); listed in the console
+// result file. The same refusal at any other time is a failure. The "CSP: no securitypolicyviolation" test proves the
+// pages themselves violate nothing when no screenshot is taken.
+const WEBKIT_SHOT_CSP = /^Refused to apply a stylesheet because its hash, its nonce, or 'unsafe-inline' does not appear in the style-src directive/
+let shooting = 0
+// Browser-process crashes are failures; record where they happened (last main-frame URLs) so the report can say.
+const crashes = []
+// Browser-specific workarounds that changed HOW a step ran (not whether it was asserted); reported, listed as Partial.
+const partial = []
 function watch(page) {
-  page.on('console', (m) => { if (m.type() === 'error') consoleLog.push({ url: page.url(), text: m.text().slice(0, 400) }) })
+  const trail = []
+  page.on('framenavigated', (f) => { if (f === page.mainFrame()) { trail.push(f.url().replace(BASE, '')); if (trail.length > 4) trail.shift() } })
+  // After a full navigation, wait until React has hydrated (html[data-hydrated], set by the shell's Toasts) before the
+  // test types or clicks: Playwright WebKit hydrates later than Chromium, and a click before hydration is a native form
+  // submit, not the app's handler (run 52890430573 webkit). A person sees the page before using it. Portal pages only.
+  for (const m of ['goto', 'reload']) {
+    const orig = page[m].bind(page)
+    // Before leaving, let an in-flight client refresh finish (an ActionButton's router.refresh() after its toast): a goto
+    // that aborts it makes Next fall back to a hard navigation that interrupts the goto (run 52892506323, S6 in Firefox
+    // and WebKit: NS_BINDING_ABORTED / "interrupted by another navigation to /internal").
+    page[m] = async (...a) => { if (page.url() !== 'about:blank') await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {})
+      const r = await orig(...a); const path = new URL(page.url()).pathname
+      if (r && r.status() < 400 && !path.startsWith('/admin') && !path.startsWith('/api') && !path.startsWith('/portal-api')) await page.waitForSelector('html[data-hydrated]', { state: 'attached', timeout: 15000 }).catch(() => {})
+      return r }
+  }
+  page.on('crash', () => { crashes.push({ trail: [...trail] }); console.log(`       ${BROWSER} page crashed after: ${trail.join(' → ')}`) })
+  page.on('console', (m) => { if (m.type() === 'error') consoleLog.push({ url: page.url(), text: m.text().slice(0, 400), duringScreenshot: shooting > 0 }) })
   page.on('pageerror', (e) => consoleLog.push({ url: page.url(), text: `uncaught: ${String(e?.message ?? e).slice(0, 400)}` }))
 }
 const newContext = browser.newContext.bind(browser)
@@ -39,6 +80,11 @@ async function t(name, fn) {
   catch (e) { results.push({ name, ok: false, error: String(e?.message ?? e).slice(0, 500) }); console.log(`  FAIL ${name}\n       ${String(e?.message ?? e).split('\n')[0]}`) }
 }
 const expect = (cond, msg) => { if (!cond) throw new Error(msg) }
+// Waits for a toast; on timeout says where the page was and what it showed, so a browser difference can be told apart.
+const toastSeen = (page, what) => page.waitForSelector('.toast').catch(async (e) => {
+  const st = await page.evaluate(() => ({ status: document.querySelector('[data-testid="proposal"]')?.getAttribute('data-status') ?? null, region: document.querySelector('[data-testid="toast-region"]')?.textContent ?? null })).catch(() => null)
+  throw new Error(`no toast after ${what} on ${page.url().replace(BASE, '')} (${JSON.stringify(st)}): ${String(e?.message ?? e).split('\n')[0]}`)
+})
 const jid = async (org, objective) => (await db.query(`SELECT j.id FROM portal.journeys j JOIN portal.organizations o ON o.id = j.org_id WHERE o.name = $1 AND j.objective_key = $2 ORDER BY j.started_at LIMIT 1`, [org, objective])).rows[0]?.id
 
 async function as(persona, { viewport = { width: 1440, height: 900 }, reducedMotion = 'no-preference' } = {}) {
@@ -89,7 +135,8 @@ async function complete(page) {
 }
 const shot = async (page, name, full = false) => {
   if (full) await page.evaluate(() => window.scrollTo(0, 0)) // a full-page capture taken mid-scroll drew the sticky header half-way down
-  await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: full, animations: 'disabled' })
+  shooting++
+  try { await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: full, animations: 'disabled' }); await page.waitForTimeout(150) } finally { shooting-- }
 }
 
 console.log(`E2E against ${BASE}`)
@@ -363,10 +410,14 @@ await t('Navigation: every persona clicks every primary nav link and lands on it
       await s.page.click(`[data-testid="${tid}"]`)
       const target = href.split('#')[0] || '/'
       await s.page.waitForURL((u) => u.pathname === target || (tid === 'nav-admin' && u.pathname.startsWith('/admin')), { timeout: 20000 })
+      // waitForURL resolves when the client router changes the URL, before the RSC payload has landed. The next goto
+      // then aborted that fetch: Firefox NS_BINDING_ABORTED, WebKit "interrupted by another navigation" (run
+      // 52889131548). Let the page settle first, as a person would before clicking on.
+      await s.page.waitForLoadState('networkidle')
       if (href.includes('#')) expect(new URL(s.page.url()).hash === '#' + href.split('#')[1], `${who} ${tid}: hash ${s.page.url()}`)
     }
-    await s.page.goto('/workspace/account'); await s.page.click('[data-testid="brand"]'); await s.page.waitForURL((u) => u.pathname === '/')
-    await s.ctx.close()
+    await s.page.goto('/workspace/account'); await s.page.waitForLoadState('networkidle'); await s.page.click('[data-testid="brand"]'); await s.page.waitForURL((u) => u.pathname === '/')
+    await s.page.waitForLoadState('networkidle'); await s.ctx.close()
   }
 })
 
@@ -437,16 +488,26 @@ await t('Runner controls: text answer, back keeps the saved value, jump list, pr
   expect(await a.page.inputValue('[data-testid="answer-text"]') === 'Docebo', 'Back shows the saved text answer')
   await a.page.click('[data-testid="jump-lms_status"]'); await a.page.waitForFunction(() => document.querySelector('[data-testid="question-form"]')?.getAttribute('data-qid') === 'lms_status')
   expect(await a.page.locator('[data-testid="choice-other"] input').isChecked(), 'jump shows the saved choice')
-  await a.page.reload(); await a.page.waitForSelector('[data-testid="question-form"]')
+  // Full-document reload. WebKit only: Playwright 1.56.1's WebKit (26.0, build 2215) aborts the web process on the NEXT
+  // goto after page.reload() of a history entry made by history.pushState (Next's client navigation to /discover):
+  // upstream microsoft/playwright#37766 / #43949, fixed in WebKit/WebKit#53102, shipped from Playwright 1.57 (stack
+  // pinned to 1.56.1). Reproduced by scripts/webkit-crash-repro.mjs. On WebKit the reload is a goto of the same URL,
+  // which is also a full document load from the server; every assertion below still runs. Chromium and Firefox keep
+  // page.reload(). Recorded as Partial ("real reload on WebKit") in docs/COVERAGE-MATRIX.md, never as a pass of reload.
+  if (BROWSER === 'webkit') { await a.page.goto(a.page.url()); partial.push('Runner controls: WebKit reload step ran as goto(same URL), upstream WebKit 26 build 2215 reload crash') }
+  else await a.page.reload()
+  await a.page.waitForSelector('[data-testid="question-form"]')
   expect((await a.page.locator('.stepper-meta span').nth(1).textContent()).startsWith('3/'), 'after reload the three saved answers are counted')
   const saved = (await db.query(`SELECT value FROM portal.answers WHERE journey_id = $1 AND qid = 'other_platform'`, [id])).rows[0]
   expect(JSON.stringify(saved?.value) === '"Docebo"', `answer persisted server-side (${JSON.stringify(saved?.value)})`)
   await a.page.goto(`/workspace/journeys/${id}`); await a.page.waitForSelector('[data-testid="summary-other_platform"]')
   await a.page.click('[data-testid="correct-other_platform"]'); await a.page.waitForURL('**/discover?q=other_platform')
   await a.page.waitForSelector('[data-testid="question-form"][data-qid="other_platform"]', { timeout: 10000 }) // Correct opens the question it names
+  await a.page.waitForLoadState('networkidle')
   for (const [tab, empty] of [['recommendation', 'no-recommendation'], ['roadmap', 'no-roadmap'], ['proposal', 'no-proposal'], ['delivery', 'no-delivery']]) {
     await a.page.goto(`/workspace/journeys/${id}`); await a.page.click(`[data-testid="tab-${tab}"]`)
     await a.page.waitForSelector(`[data-testid="${empty}"]`); expect(new URL(a.page.url()).searchParams.get('tab') === tab, `tab-${tab} sets ?tab`)
+    await a.page.waitForLoadState('networkidle') // tab-link prefetches settle before the next goto (WebKit page crash, run 52889131548)
     await check(a.page, `journey ${tab} (empty state)`, [empty])
   }
   await a.page.click('[data-testid="tab-activity"]'); await a.page.waitForSelector('[data-testid="revisions"]')
@@ -460,7 +521,7 @@ await t('Proposal lifecycle: author revises (new version), approver requests cha
   const s = await as('sam'); await s.page.goto(`/workspace/journeys/${samJ}?tab=proposal`)
   await s.page.click('[data-testid="create-proposal"]'); await s.page.waitForSelector('[data-testid="proposal"][data-status="draft"]', { timeout: 20000 })
   await s.page.fill('[data-testid="assumptions-input"]', 'Customer provides SSO metadata\nDemo assumption added in e2e')
-  await s.page.click('[data-testid="save-revision"]'); await s.page.waitForSelector('.toast')
+  await s.page.click('[data-testid="save-revision"]'); await toastSeen(s.page, 'save as new version')
   await s.page.waitForFunction(() => document.querySelector('[data-testid="proposal-assumptions"]')?.textContent?.includes('Demo assumption added in e2e'))
   const pid = (await db.query('SELECT id FROM portal.proposals WHERE journey_id = $1', [samJ])).rows[0].id
   const vers = (await db.query('SELECT version FROM portal.proposal_versions WHERE proposal_id = $1 ORDER BY version', [pid])).rows.map((r) => r.version)
@@ -469,7 +530,7 @@ await t('Proposal lifecycle: author revises (new version), approver requests cha
   await s.ctx.close()
   const av = await as('avery'); await av.page.goto(`/workspace/journeys/${samJ}?tab=proposal`)
   await av.page.click('[data-testid="open-review"]'); await av.page.waitForURL((u) => u.pathname === `/workspace/journeys/${samJ}` && u.searchParams.get('tab') === 'proposal')
-  await av.page.click('[data-testid="request-changes"]'); await av.page.waitForSelector('.toast') // empty comment refused client-side
+  await av.page.click('[data-testid="request-changes"]'); await toastSeen(av.page, 'request changes with no comment') // empty comment refused client-side
   expect(await av.page.locator('[data-testid="proposal"]').getAttribute('data-status') === 'in_review', 'no comment → still in review')
   await av.page.fill('[data-testid="review-comment"]', 'Split the SSO work into its own milestone.')
   await av.page.click('[data-testid="request-changes"]'); await av.page.waitForSelector('[data-testid="proposal"][data-status="changes_requested"]', { timeout: 15000 })
@@ -584,7 +645,10 @@ await t('Keyboard only: answer a question, move through the runner and reach eve
   expect(await m.page.evaluate(() => document.activeElement?.getAttribute('data-testid') === 'question-next'), 'Tab reaches Save and continue')
   await m.page.keyboard.press('Enter')
   await m.page.waitForFunction((p) => document.querySelector('[data-testid="question-form"]')?.getAttribute('data-qid') !== p, first, { timeout: 15000 })
-  await m.page.waitForFunction(() => document.activeElement?.id === 'q-legend', null, { timeout: 3000 }) // focus moves to the next question legend
+  // focus moves to the next question's prompt
+  await m.page.waitForFunction(() => document.activeElement?.id === 'q-legend', null, { timeout: 3000 }).catch(async (e) => {
+    throw new Error(`${String(e?.message ?? e).split('\n')[0]}; focus is on ${await m.page.evaluate(() => { const a = document.activeElement; return `${a?.tagName?.toLowerCase()}#${a?.id ?? ''}[${a?.getAttribute('data-testid') ?? ''}]` })}`)
+  })
   await m.page.goto('/workspace'); await m.page.waitForSelector('[data-testid="next-action"]'); await m.page.waitForLoadState('networkidle')
   const nav = await m.page.locator('nav[aria-label="Primary"] a').count()
   const seen = new Set(), trail = []
@@ -761,11 +825,11 @@ await t('Design: hero preview fills the right column; toasts sit in the content 
   const s = await as('sam'); await s.page.goto('/workspace/account'); await s.page.click('[data-testid="pref-service-email"]')
   const tb = await s.page.locator('.toast').first().boundingBox(); const right = (1440 + 1200) / 2
   expect(tb && tb.x + tb.width <= right + 1 && tb.x + tb.width >= right - 48, `toast right edge ${tb && Math.round(tb.x + tb.width)} within the content column (≤ ${right})`)
-  await s.page.click('[data-testid="pref-service-email"]'); await s.ctx.close() // restore the preference
+  await s.page.click('[data-testid="pref-service-email"]'); await s.page.waitForLoadState('networkidle'); await s.ctx.close() // restore the preference
   const sm = await as('sam', { viewport: { width: 390, height: 844 } }); await sm.page.goto('/workspace/account'); await sm.page.click('[data-testid="pref-service-email"]')
   const mb = await sm.page.locator('.toast').first().boundingBox()
   expect(mb && mb.x >= 0 && mb.x + mb.width <= 390, `mobile toast inside the viewport (${JSON.stringify(mb)})`)
-  await sm.page.click('[data-testid="pref-service-email"]')
+  await sm.page.click('[data-testid="pref-service-email"]'); await sm.page.waitForLoadState('networkidle') // restore saved before leaving
   const samJ = await jid('Contoso Analytics', 'improve-education')
   await sm.page.goto(`/workspace/journeys/${samJ}`); await sm.page.waitForSelector('[data-testid="tabs-wrap"]')
   await sm.page.waitForFunction(() => document.querySelector('[data-testid="tabs-wrap"]')?.getAttribute('data-more-right') === 'true', null, { timeout: 5000 })
@@ -843,15 +907,33 @@ await t('Keyboard: skip link and focus-visible ring on the discovery runner', as
   expect(outline !== 'none', 'focus ring visible'); await s.ctx.close()
 })
 
+await t('CSP: no securitypolicyviolation on public and signed-in pages when no screenshot is taken (style-src-elem nonce, F7)', async () => {
+  const s = await as('sam')
+  await s.ctx.addInitScript(() => { window.__cspv = []; document.addEventListener('securitypolicyviolation', (e) => window.__cspv.push(`${e.effectiveDirective} ${e.blockedURI}`)) })
+  const seen = []
+  for (const path of ['/', '/sign-in', '/explore/improve-education', '/workspace', '/workspace/account']) {
+    await s.page.goto(path); await s.page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {})
+    const v = await s.page.evaluate(() => window.__cspv ?? ['listener missing'])
+    seen.push(`${path}:${v.length}`)
+    expect(v.length === 0, `${path}: ${v.length} CSP violations: ${v.slice(0, 4).join(' | ')}`)
+  }
+  console.log(`       csp violations per page (no screenshots): ${seen.join(' ')}`)
+  await s.ctx.close()
+})
+
 await t('Console: no page logged an error or an uncaught exception (expected 4xx resource lines counted separately)', async () => {
-  const bad = consoleLog.filter((c) => !EXPECTED_4XX.test(c.text))
-  const expected = consoleLog.length - bad.length
-  console.log(`       console: ${consoleLog.length} error lines; ${expected} expected 4xx resource lines from negative tests; ${bad.length} other`)
+  const aborted = BROWSER === 'webkit' ? consoleLog.filter((c) => WEBKIT_PREFETCH_ABORT.test(c.text)) : []
+  const shotCsp = BROWSER === 'webkit' ? consoleLog.filter((c) => c.duringScreenshot && WEBKIT_SHOT_CSP.test(c.text)) : []
+  const bad = consoleLog.filter((c) => !EXPECTED_4XX.test(c.text) && !aborted.includes(c) && !shotCsp.includes(c))
+  const expected = consoleLog.length - bad.length - aborted.length - shotCsp.length
+  if (BROWSER !== 'chromium') writeFileSync(`test-results/e2e-${BROWSER}-console.json`, JSON.stringify({ expected4xx: expected, webkitPrefetchAborts: aborted, webkitScreenshotStyleRefusals: shotCsp, errors: bad }, null, 2))
+  console.log(`       console: ${consoleLog.length} error lines; ${expected} expected 4xx resource lines from negative tests; ${aborted.length} documented WebKit prefetch aborts; ${shotCsp.length} WebKit screenshot-injected <style> refusals; ${bad.length} other`)
   expect(bad.length === 0, `console errors: ${bad.slice(0, 8).map((c) => `${new URL(c.url || BASE).pathname}: ${c.text}`).join(' || ')}`)
 })
 
 const passed = results.filter((r) => r.ok).length, failed = results.length - passed
-writeFileSync('test-results/e2e.json', JSON.stringify({ at: new Date().toISOString(), base: BASE, passed, failed, results, axe: axeReport, ids: idReport, workflow: workflowEvidence, console: consoleLog }, null, 2))
-console.log(`\nE2E: ${passed} passed, ${failed} failed (${results.length} checks); axe pages ${axeReport.length}; id/test-id pages ${idReport.length}`)
+writeFileSync(RESULTS, JSON.stringify({ at: new Date().toISOString(), browser: BROWSER, base: BASE, crashes, partial, passed, failed, results, axe: axeReport, ids: idReport, workflow: workflowEvidence, console: consoleLog }, null, 2))
+console.log(`\nE2E (${BROWSER}): ${passed} passed, ${failed} failed (${results.length} checks); axe pages ${axeReport.length}; id/test-id pages ${idReport.length}${partial.length ? `; PARTIAL (workaround, not a pass of the original step): ${partial.length}` : ''}`)
+for (const p of partial) console.log(`  PARTIAL ${p}`)
 await browser.close(); await db.end()
 process.exit(failed ? 1 : 0)

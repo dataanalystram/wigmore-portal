@@ -39,6 +39,17 @@ jobs:
       - run: npm ci --ignore-scripts
       - name: Block high/critical advisories in production dependencies
         run: node scripts/audit-check.mjs
+      - name: Block high/critical advisories in ALL dependencies, dev and build tooling included
+        run: npm audit --audit-level=high
+      - name: Supply chain (lockfile integrity, registry existence of direct deps, actions pinned, permissions, no script injection)
+        run: node scripts/security/supply-chain-check.mjs
+      - name: SBOM (CycloneDX, from the lockfile)
+        run: |
+          npm sbom --sbom-format cyclonedx --package-lock-only > sbom.cdx.json
+          node -e "const b=require('./sbom.cdx.json'); if(b.bomFormat!=='CycloneDX'||!(b.components||[]).length) process.exit(1); console.log('SBOM: CycloneDX '+b.specVersion+', '+b.components.length+' components')"
+      - name: Upload SBOM
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with: { name: sbom-cyclonedx, path: sbom.cdx.json, if-no-files-found: error }
 
   static-analysis:
     runs-on: ubuntu-latest
@@ -47,7 +58,7 @@ jobs:
       - run: git config --global init.defaultBranch main # silences checkout's "hint: Using 'master'" notice
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - run: pipx run semgrep==1.183.0 scan --error --metrics=off --config p/typescript --config p/nextjs --config p/owasp-top-ten --config p/nodejs --config p/secrets --exclude src/migrations --exclude src/payload-types.ts --exclude .next
+      - run: pipx run semgrep==1.183.0 scan --error --metrics=off --config p/typescript --config p/nextjs --config p/owasp-top-ten --config p/nodejs --config p/secrets --config .semgrep/portal-security.yml --exclude src/migrations --exclude src/payload-types.ts --exclude .next
 
   migration-snapshot:
     # Payload's next `migrate:create` diffs the config against the newest *.json snapshot in src/migrations. If that
@@ -123,7 +134,7 @@ jobs:
       - name: Typecheck
         run: npx tsc --noEmit
       - name: Unit tests
-        run: npx tsx --test scripts/unit-test.ts scripts/unit-m10-test.ts
+        run: npx tsx --test scripts/unit-test.ts scripts/unit-m10-test.ts scripts/unit-m11-test.ts scripts/unit-security-test.ts
       - name: Contract tests for the integration boundaries (Keycloak, Axiom decisioning, Neo4j, LangGraph) against fakes
         run: npx tsx --test scripts/contract-test.ts
       - name: Guard tests (dev persona switcher impossible in production builds, sessions)
@@ -136,6 +147,7 @@ jobs:
         run: |
           npx tsx --test --test-concurrency=1 scripts/db-test.ts
           npx tsx --test --test-concurrency=1 scripts/db-m10-test.ts
+          npx tsx --test --test-concurrency=1 scripts/db-m11-test.ts
       # Next.js build caches, one per build profile so the production build never reuses dev-persona output.
       - name: Restore Next.js build cache (production profile)
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -183,27 +195,18 @@ jobs:
           set +e; node scripts/e2e.mjs; RC=$?
           # M10 suite (Chromium, full) on a fresh seed: personas, engagement, consent, multichannel, evidence, objectives × personas, crawl.
           npx tsx src/seed/seed.ts > /dev/null; E2E_BROWSER=chromium node scripts/e2e-m10.mjs; RC3=$?
+          # M11 suite (Chromium) on a fresh seed: conversational discovery, outcome verification, evidence chain, assigned actions.
+          npx tsx src/seed/seed.ts > /dev/null; E2E_BROWSER=chromium node scripts/e2e-m11.mjs; RC4=$?
+          # Security pass: authorisation matrix (CSRF/transport on every mutating endpoint, cross-org IDOR on every id
+          # endpoint × every persona, role gates, pages × personas, Payload registration) on a fresh seed.
+          npx tsx src/seed/seed.ts > /dev/null; node scripts/security/authz-matrix.mjs; RC5=$?
           # Error states: stop the real database container and check the error boundary, then bring it back.
           PG=$(docker ps -q --filter "ancestor=postgres:17"); docker stop "$PG" > /dev/null
           node scripts/e2e-faults.mjs; RC2=$?
           docker start "$PG" > /dev/null; kill $P; pkill -f 'next start' || true; pkill -f 'next-server' || true
-          [ $RC -ne 0 ] || [ $RC2 -ne 0 ] || [ $RC3 -ne 0 ] && tail -n 80 /tmp/next-e2e.log
-          echo "e2e exit $RC, e2e-m10 (chromium) exit $RC3, e2e-faults exit $RC2"
-          [ $RC -eq 0 ] && [ $RC2 -eq 0 ] && [ $RC3 -eq 0 ]
-      - name: Playwright Firefox and WebKit (WebKit on Linux is not Safari)
-        run: npx playwright install --with-deps firefox webkit
-      - name: Cross-browser core suite (Firefox, WebKit) on a fresh seed each
-        run: |
-          PORTAL_DEV_PERSONAS=enabled PORTAL_ENV=ci npx next start -p 3000 > /tmp/next-xb.log 2>&1 & P=$!
-          for i in $(seq 1 60); do curl -sf -o /dev/null http://localhost:3000/ && break; sleep 2; done
-          set +e; RC=0
-          for B in firefox webkit; do
-            npx tsx src/seed/seed.ts > /dev/null
-            E2E_BROWSER=$B E2E_SUITE=core node scripts/e2e-m10.mjs; R=$?; echo "core suite on $B: exit $R"; [ $R -eq 0 ] || RC=1
-          done
-          kill $P; pkill -f 'next start' || true; pkill -f 'next-server' || true
-          [ $RC -eq 0 ] || tail -n 60 /tmp/next-xb.log
-          [ $RC -eq 0 ]
+          [ $RC -ne 0 ] || [ $RC2 -ne 0 ] || [ $RC3 -ne 0 ] || [ $RC4 -ne 0 ] || [ $RC5 -ne 0 ] && tail -n 80 /tmp/next-e2e.log
+          echo "e2e exit $RC, e2e-m10 (chromium) exit $RC3, e2e-m11 (chromium) exit $RC4, authz-matrix exit $RC5, e2e-faults exit $RC2"
+          [ $RC -eq 0 ] && [ $RC2 -eq 0 ] && [ $RC3 -eq 0 ] && [ $RC4 -eq 0 ] && [ $RC5 -eq 0 ]
       - name: Upload evidence (screenshots, e2e results; fictional data only)
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (Node 24; v4 ran on the deprecated Node 20)
@@ -215,4 +218,202 @@ jobs:
             test-results/e2e.json
             test-results/e2e-faults.json
             test-results/e2e-m10-*.json
+            test-results/e2e-m11-*.json
             test-results/interactions.json
+            test-results/authz-matrix.json
+
+  e2e-admin:
+    # M11 item 5: the real Payload admin UI in Chromium (scripts/e2e-admin.mjs). Its own job and database, so the
+    # objective, rule and templates it creates through the admin never reach the other suites' fixtures.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_USER: ci, POSTGRES_PASSWORD: ci, POSTGRES_DB: wp_admin, POSTGRES_INITDB_ARGS: '--auth-local=scram-sha-256 --auth-host=scram-sha-256' }
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U ci" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URI: postgres://ci:ci@localhost:5432/wp_admin
+      PORTAL_ORIGIN: http://localhost:3000
+      NEXT_TELEMETRY_DISABLED: '1'
+      SEED_ADMIN_EMAIL: ezra.quinn@example.test
+    steps:
+      - run: git config --global init.defaultBranch main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Per-run throwaway secrets, including the seeded Payload admin password (never real ones)
+        run: |
+          PS=$(openssl rand -hex 32); SK=$(openssl rand -hex 32); AP=$(openssl rand -hex 16); AD=$(openssl rand -hex 16)
+          echo "::add-mask::$PS"; echo "::add-mask::$SK"; echo "::add-mask::$AP"; echo "::add-mask::$AD"
+          echo "PAYLOAD_SECRET=$PS" >> "$GITHUB_ENV"; echo "PORTAL_SESSION_KEY=$SK" >> "$GITHUB_ENV"; echo "SEED_ADMIN_PASSWORD=$AD" >> "$GITHUB_ENV"
+          echo "PORTAL_APP_PASSWORD=$AP" >> "$GITHUB_ENV"; echo "PORTAL_DATABASE_URI=postgres://portal_app:$AP@localhost:5432/wp_admin" >> "$GITHUB_ENV"
+      - name: Admin import map
+        run: npx payload generate:importmap
+      - name: Self-hosted Monaco present (admin JSON editors; CSP stays script-src 'self')
+        run: test -f public/vendor/monaco/vs/loader.js && grep -q MonacoLocal 'src/app/(payload)/admin/importMap.js'
+      - name: Migrations and seed (fictional demo data, seeded Payload admin)
+        run: bash ci/migrate-verified.sh && npx tsx src/seed/seed.ts
+      - name: Restore Next.js build cache (e2e profile)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: .next/cache, key: 'next-e2e-${{ hashFiles(''package-lock.json'') }}-${{ github.run_id }}', restore-keys: 'next-e2e-${{ hashFiles(''package-lock.json'') }}-' }
+      - name: E2E build (development persona profile, local only)
+        run: PORTAL_DEV_PERSONAS=enabled PORTAL_ENV=ci npx next build
+      - name: Playwright browser
+        run: npx playwright install --with-deps chromium
+      - name: e2e-admin (Chromium) - Payload admin UI configures a new experience; the portal shows it with no code change
+        run: |
+          PORTAL_DEV_PERSONAS=enabled PORTAL_ENV=ci npx next start -p 3000 > /tmp/next-admin.log 2>&1 & P=$!
+          for i in $(seq 1 60); do curl -sf -o /dev/null http://localhost:3000/ && break; sleep 2; done
+          curl -s http://localhost:3000/sign-in | grep -q 'persona-list' || { echo "::error::e2e server is not the dev-persona build"; tail -n 40 /tmp/next-admin.log; exit 1; }
+          code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/vendor/monaco/vs/loader.js); echo "self-hosted Monaco loader: HTTP $code"; [ "$code" = "200" ] || exit 1
+          set +e; node scripts/e2e-admin.mjs; RC=$?
+          kill $P; pkill -f 'next start' || true; pkill -f 'next-server' || true
+          [ $RC -eq 0 ] || tail -n 80 /tmp/next-admin.log
+          echo "e2e-admin (chromium) exit $RC"; exit $RC
+      - name: Upload evidence (admin screenshots, results; fictional data only)
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: evidence-admin
+          if-no-files-found: ignore
+          path: |
+            screenshots/m11/admin/
+            test-results/e2e-admin-*.json
+
+
+  e2e-xbrowser:
+    # M11 item 8: the FULL legacy e2e suite (scripts/e2e.mjs, 35 checks) and the M10 core suite (9) on Firefox and on
+    # WebKit, one job per browser. Moved out of the test job (run 52884719750 hung 20+ min installing both browsers).
+    # Playwright's WebKit on Linux is NOT Safari; real Safari and devices stay UNTESTED (docs/COVERAGE-MATRIX.md).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix: { browser: [firefox, webkit] }
+    services:
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_USER: ci, POSTGRES_PASSWORD: ci, POSTGRES_DB: wp_xb, POSTGRES_INITDB_ARGS: '--auth-local=scram-sha-256 --auth-host=scram-sha-256' }
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U ci" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URI: postgres://ci:ci@localhost:5432/wp_xb
+      PORTAL_ORIGIN: http://localhost:3000
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - run: git config --global init.defaultBranch main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Per-run throwaway secrets (never real ones)
+        run: |
+          PS=$(openssl rand -hex 32); SK=$(openssl rand -hex 32); AP=$(openssl rand -hex 16)
+          echo "::add-mask::$PS"; echo "::add-mask::$SK"; echo "::add-mask::$AP"
+          echo "PAYLOAD_SECRET=$PS" >> "$GITHUB_ENV"; echo "PORTAL_SESSION_KEY=$SK" >> "$GITHUB_ENV"
+          echo "PORTAL_APP_PASSWORD=$AP" >> "$GITHUB_ENV"; echo "PORTAL_DATABASE_URI=postgres://portal_app:$AP@localhost:5432/wp_xb" >> "$GITHUB_ENV"
+      - name: Admin import map
+        run: npx payload generate:importmap
+      - name: Migrations and seed (fictional demo data)
+        run: bash ci/migrate-verified.sh && npx tsx src/seed/seed.ts
+      - name: Restore Next.js build cache (e2e profile)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: .next/cache, key: 'next-e2e-${{ hashFiles(''package-lock.json'') }}-${{ github.run_id }}', restore-keys: 'next-e2e-${{ hashFiles(''package-lock.json'') }}-' }
+      - name: E2E build (development persona profile, local only)
+        run: PORTAL_DEV_PERSONAS=enabled PORTAL_ENV=ci npx next build
+      - name: Playwright ${{ matrix.browser }} (bounded; retried once if the install stalls)
+        timeout-minutes: 25
+        run: |
+          # timeout stops npx, not the apt-get it started as root; let that apt-get release the dpkg lock (bounded) before the
+          # retry, or the retry fails at once on the lock (run 53047524854, webkit: slow mirror, then "Could not get lock").
+          for i in 1 2; do timeout 540 npx playwright install --with-deps ${{ matrix.browser }} && exit 0; echo "::warning::playwright install attempt $i did not finish"
+            sudo timeout 300 sh -c 'while fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock >/dev/null 2>&1; do sleep 5; done' || true; sudo dpkg --configure -a || true; done; exit 1
+      - name: Legacy e2e suite (35) and M10 core suite (9) on ${{ matrix.browser }}, a fresh seed each
+        env: { E2E_BROWSER: '${{ matrix.browser }}' }
+        run: |
+          PORTAL_DEV_PERSONAS=enabled PORTAL_ENV=ci npx next start -p 3000 > /tmp/next-xb.log 2>&1 & P=$!
+          for i in $(seq 1 60); do curl -sf -o /dev/null http://localhost:3000/ && break; sleep 2; done
+          curl -s http://localhost:3000/sign-in | grep -q 'persona-list' || { echo "::error::e2e server is not the dev-persona build"; exit 1; }
+          set +e
+          npx tsx src/seed/seed.ts > /dev/null; node scripts/e2e.mjs; R1=$?
+          npx tsx src/seed/seed.ts > /dev/null; E2E_SUITE=core node scripts/e2e-m10.mjs; R2=$?
+          # Diagnostic only (never a gate, always exits 0): which ingredient crashes Playwright 1.56.1 WebKit on Linux.
+          if [ "$E2E_BROWSER" = webkit ]; then node scripts/webkit-crash-repro.mjs || echo "::warning::webkit-crash-repro did not finish"; fi
+          kill $P; pkill -f 'next start' || true; pkill -f 'next-server' || true
+          echo "legacy e2e on $E2E_BROWSER: exit $R1; m10 core on $E2E_BROWSER: exit $R2"
+          [ $R1 -eq 0 ] && [ $R2 -eq 0 ] || { tail -n 60 /tmp/next-xb.log; exit 1; }
+      - name: Upload evidence (${{ matrix.browser }}; fictional data only)
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: evidence-${{ matrix.browser }}
+          if-no-files-found: ignore
+          path: |
+            screenshots/preview-${{ matrix.browser }}/
+            screenshots/m10/${{ matrix.browser }}/
+            test-results/e2e-${{ matrix.browser }}.json
+            test-results/e2e-m10-${{ matrix.browser }}*.json
+            test-results/e2e-${{ matrix.browser }}-console.json
+            test-results/webkit-crash-repro.json
+
+  compose-smoke:
+    # M11 item 7: docker-compose.yml (Postgres 17 + app) builds and serves on a stock GitHub-hosted runner.
+    # Throwaway per-run secrets only; nothing is pushed or deployed.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - run: git config --global init.defaultBranch main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Per-run throwaway secrets in a gitignored .env (never real ones)
+        run: |
+          PS=$(openssl rand -hex 32); SK=$(openssl rand -hex 32); AP=$(openssl rand -hex 16)
+          echo "::add-mask::$PS"; echo "::add-mask::$SK"; echo "::add-mask::$AP"
+          printf 'PAYLOAD_SECRET=%s\nPORTAL_SESSION_KEY=%s\nPORTAL_APP_PASSWORD=%s\n' "$PS" "$SK" "$AP" > .env
+          git check-ignore -q .env || { echo "::error::.env is not gitignored"; exit 1; }
+      - name: Compose file has no secrets of its own (every secret is a required ${VAR:?})
+        run: |
+          docker compose version
+          ! grep -nE '^[[:space:]]+(PAYLOAD_SECRET|PORTAL_SESSION_KEY|PORTAL_APP_PASSWORD):[[:space:]]*[^[:space:]$]' docker-compose.yml
+          [ "$(grep -cE '^[[:space:]]+(PAYLOAD_SECRET|PORTAL_SESSION_KEY|PORTAL_APP_PASSWORD): \$\{[A-Z_]+:\?' docker-compose.yml)" = "3" ]
+      - name: docker compose up -d --build
+        run: docker compose up -d --build
+      - name: Wait for health (db and app)
+        run: |
+          for i in $(seq 1 60); do
+            s=$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q app)"); [ "$s" = "healthy" ] && break; sleep 5
+          done
+          docker compose ps; [ "$s" = "healthy" ] || { docker compose logs --tail 80 app; exit 1; }
+      - name: Migrations and seed inside the app container (fictional demo data)
+        run: docker compose exec -T app sh -c 'npx payload migrate && npx tsx scripts/portal-migrate.ts && npx tsx src/seed/seed.ts'
+      - name: Status codes for /, /workspace (signed out), /sign-in and /admin
+        # A redirect() in a streamed Next.js page answers 200 with the redirect in the HTML (meta refresh to the target),
+        # not a 3xx (run 52890430573: /workspace 200, /admin 200). So each signed-out protected page is checked for its
+        # redirect target AND for the absence of its signed-in content; a 3xx to the same target is accepted too.
+        run: |
+          B=http://localhost:3000; F=0
+          root=$(curl -s -o /dev/null -w '%{http_code}' $B/)
+          ws=$(curl -s -o /tmp/ws.html -w '%{http_code}' $B/workspace); wsloc=$(curl -s -o /dev/null -w '%{redirect_url}' $B/workspace)
+          wsr=$(grep -cE 'sign-in\?next=(/|%2F)workspace' /tmp/ws.html || true); wsc=$(grep -c 'data-testid="next-action"' /tmp/ws.html || true)
+          si=$(curl -s -o /tmp/si.html -w '%{http_code}' $B/sign-in); personas=$(grep -c 'persona-list' /tmp/si.html || true)
+          adm=$(curl -s -o /tmp/adm.html -w '%{http_code}' $B/admin); admr=$(grep -cE '(/|%2F)admin(/|%2F)login' /tmp/adm.html || true)
+          login=$(curl -s -o /dev/null -w '%{http_code}' $B/admin/login)
+          echo "/ $root | /workspace $ws (redirect target in page: $wsr, 3xx location: ${wsloc:-none}, workspace content: $wsc) | /sign-in $si (persona-list $personas) | /admin $adm (login redirect in page: $admr) | /admin/login $login"
+          grep -oE '.{0,50}(sign-in\?next=|admin/login).{0,40}' /tmp/ws.html /tmp/adm.html | head -n 4
+          [ "$root" = "200" ] || F=1
+          case "$ws" in 200) [ "$wsr" -ge 1 ] || F=1 ;; 307|303|302) case "$wsloc" in *"/sign-in?next=/workspace"*) ;; *) F=1 ;; esac ;; *) F=1 ;; esac
+          [ "$wsc" = "0" ] || F=1
+          [ "$si" = "200" ] && [ "$personas" -ge 1 ] || F=1
+          [ "$adm" = "200" ] && [ "$admr" -ge 1 ] || F=1
+          [ "$login" = "200" ] || F=1
+          [ $F -eq 0 ] || { docker compose logs --tail 80 app; exit 1; }
+      - name: Tear down
+        if: always()
+        run: docker compose down -v --remove-orphans

@@ -5,7 +5,14 @@
  * `hooks.logMethod` (src/payload.config.ts) rewrites every log call: "params: …" is cut from any string, and errors are
  * logged as { type, message, stack, code, cause } only (no `params`, `query` or other own properties).
  */
-export const scrubText = (s: string) => s.replace(/params:[\s\S]*/g, 'params: [redacted]')
+// Security pass F4: also redact what Postgres and libraries put INTO messages: e-mail addresses, bearer tokens and JWT/JWE
+// strings, and the quoted input of "invalid input syntax for type …: \"<value>\"" (a request parameter echoed by the DB).
+export const scrubText = (s: string) => s
+  .replace(/params:[\s\S]*/g, 'params: [redacted]')
+  .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[email]')
+  .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted]')
+  .replace(/\beyJ[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*){1,4}/g, '[token]')
+  .replace(/(invalid input syntax for type [a-z ]+: )"[^"]*"/gi, '$1"[redacted]"')
 
 const scrub = (v: unknown, depth = 0): unknown => {
   if (typeof v === 'string') return scrubText(v)
