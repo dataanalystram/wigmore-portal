@@ -27,6 +27,9 @@ async function actor(key: string): Promise<Actor> {
   return { principalId: p.principal_id, subject: `dev:${key}`, name: p.display_name, kind: p.kind, roles: p.roles as never, orgIds: p.org_ids, journeyIds: p.journey_ids, preferences: p.preferences }
 }
 const j = async (org: string, objective: string) => (await owner.query(`SELECT j.id FROM portal.journeys j JOIN portal.organizations o ON o.id = j.org_id WHERE o.name = $1 AND j.objective_key = $2 ORDER BY j.started_at LIMIT 1`, [org, objective])).rows[0].id as string
+/** A fictional journey (copy of the seeded Tailspin retention journey's settings) for fixtures that need a journey of their own. */
+const fixtureJourney = async (org: string) => (await owner.query(`INSERT INTO portal.journeys (org_id, objective_key, objective_text, question_set_key, question_set_version, stage, created_by)
+  SELECT org_id, objective_key, 'DB test fixture (fictional)', question_set_key, question_set_version, 'approve', created_by FROM portal.journeys WHERE id = $1 AND org_id = $2 RETURNING id`, [ids.theo, org])).rows[0].id as string
 const status = async (p: Promise<unknown>) => { try { await p; return 200 } catch (e) { if (e instanceof HttpError) return e.status; throw e } }
 
 before(async () => {
@@ -167,15 +170,20 @@ test('approval: database triggers refuse self-approval and status forgery even w
   const v = (await owner.query('SELECT fingerprint FROM portal.proposal_versions WHERE proposal_id = $1', [ids.theoProp])).rows[0]
   const tail = (await owner.query(`SELECT id FROM portal.organizations WHERE name = 'Tailspin Software'`)).rows[0].id
   await assert.rejects(withActor(ctx, (t) => t.query(`INSERT INTO portal.approvals (proposal_id, version, org_id, decision, approver, fingerprint) VALUES ($1,1,$2,'approved',$3,$4)`, [ids.theoProp, tail, actors.theo.principalId, v.fingerprint]), app), /own version|not assigned|acting principal/)
-  const draftId = (await owner.query(`INSERT INTO portal.proposals (journey_id, org_id, status, created_by) VALUES ($1,$2,'draft',$3) RETURNING id`, [ids.theo, tail, actors.theo.principalId])).rows[0].id
+  // M12 (F14, proposals_one_live): the seeded journey already has its live proposal, so the forged draft gets a fixture journey of its own.
+  const fj = await fixtureJourney(tail)
+  const draftId = (await owner.query(`INSERT INTO portal.proposals (journey_id, org_id, status, created_by) VALUES ($1,$2,'draft',$3) RETURNING id`, [fj, tail, actors.theo.principalId])).rows[0].id
   await assert.rejects(withActor(ctx, (t) => t.query(`UPDATE portal.proposals SET status = 'approved', approved_version = 1 WHERE id = $1`, [draftId]), app), /authorised approval/)
-  await owner.query('DELETE FROM portal.proposals WHERE id = $1', [draftId])
+  await owner.query('DELETE FROM portal.journeys WHERE id = $1', [fj]) // cascades to the proposal
 })
 
 test('review outcomes: decline needs a comment and a review row; declined and withdrawn proposals are terminal (migration 004)', async () => {
   const tail = (await owner.query(`SELECT id FROM portal.organizations WHERE name = 'Tailspin Software'`)).rows[0].id
+  const fixtures: string[] = []
   const mk = async () => {
-    const id = (await owner.query(`INSERT INTO portal.proposals (journey_id, org_id, status, created_by) VALUES ($1,$2,'in_review',$3) RETURNING id`, [ids.theo, tail, actors.theo.principalId])).rows[0].id
+    // M12 (F14, proposals_one_live): one live proposal per journey, so each fixture proposal gets a fixture journey.
+    const fj = await fixtureJourney(tail); fixtures.push(fj)
+    const id = (await owner.query(`INSERT INTO portal.proposals (journey_id, org_id, status, created_by) VALUES ($1,$2,'in_review',$3) RETURNING id`, [fj, tail, actors.theo.principalId])).rows[0].id
     const body = { objective: 'DB test (fictional)', n: id }
     await owner.query('INSERT INTO portal.proposal_versions (proposal_id, version, org_id, body, fingerprint, created_by) VALUES ($1,1,$2,$3,$4,$5)', [id, tail, body, fingerprint(body), actors.theo.principalId])
     return { id, fp: fingerprint(body) }
@@ -194,7 +202,8 @@ test('review outcomes: decline needs a comment and a review row; declined and wi
   assert.equal((await svc.proposalAction(actors.theo, b.id, { action: 'withdraw' })).status, 'withdrawn')
   await assert.rejects(owner.query(`UPDATE portal.proposals SET status = 'in_review' WHERE id = $1`, [b.id]), /cannot change any more/)
   await owner.query('DELETE FROM portal.proposals WHERE id = ANY($1::uuid[])', [[a.id, b.id]])
-  await owner.query(`UPDATE portal.journeys SET stage = 'deliver' WHERE id = $1`, [ids.theo]) // reject/withdraw moved the seeded journey back; restore it
+  await owner.query('DELETE FROM portal.journeys WHERE id = ANY($1::uuid[])', [fixtures])
+  await owner.query(`UPDATE portal.journeys SET stage = 'deliver' WHERE id = $1`, [ids.theo]) // as before M12: the seeded journey ends in deliver
 })
 
 // ---------------- rule versioning, engagements, idempotency
