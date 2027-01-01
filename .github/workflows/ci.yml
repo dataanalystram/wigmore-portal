@@ -148,6 +148,15 @@ jobs:
           npx tsx --test --test-concurrency=1 scripts/db-test.ts
           npx tsx --test --test-concurrency=1 scripts/db-m10-test.ts
           npx tsx --test --test-concurrency=1 scripts/db-m11-test.ts
+      # M12: Decepticon-method review findings (F12-F16, H1) and journey templates. Unit and DB files both run and both
+      # report; the step fails if either fails (docs/SECURITY-REVIEW.md cites each test).
+      - name: M12 tests
+        run: |
+          set +e
+          npx tsx --test scripts/unit-m12-test.ts; U=$?
+          npx tsx --test --test-concurrency=1 scripts/db-m12-test.ts; D=$?
+          echo "unit-m12 exit $U, db-m12 exit $D"
+          [ $U -eq 0 ] && [ $D -eq 0 ]
       # Next.js build caches, one per build profile so the production build never reuses dev-persona output.
       - name: Restore Next.js build cache (production profile)
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
