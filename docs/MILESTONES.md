@@ -514,7 +514,7 @@ Threat model [`SECURITY.md`](SECURITY.md), findings [`SECURITY-REVIEW.md`](SECUR
   manager, a real reverse proxy, real Safari, penetration test, log pipeline. **Partial:** server-side session revocation on
   sign-out (a copied session cookie stays valid until it expires; SECURITY-REVIEW §3, ASVS 7.4.1).
 
-## M12: Decepticon-method red-team review, server-side sessions, journey templates: complete in CI (run FINALRUN); Decepticon tool run Requires Mark
+## M12: Decepticon-method red-team review, server-side sessions, journey templates: complete in CI (run 53084018266); Decepticon tool run Requires Mark
 Branch `m12`, draft PR #3 (depends on PR #2). Findings and evidence: [`SECURITY-REVIEW.md`](SECURITY-REVIEW.md) §5.
 
 **Red-team review (Decepticon playbooks applied by hand).** Each candidate got a test first; run `53079817734` on `5d7e117`
@@ -541,7 +541,7 @@ publishes it, and the customer's new journey shows it with no code change; a dra
 **Harness fixes:** db-test fixtures get a journey per fixture proposal (the new one-live-proposal index); the legacy e2e
 S6 waits for the Check-reminders refresh before navigating (Firefox aborted both, run 53081913538).
 
-**CI:** run FINALRUN on `FINALSHA`, all nine jobs green (per-job counts in SECURITY-REVIEW §5.4).
+**CI:** run 53084018266 on `1b93a3c`, all nine jobs green (per-job counts in SECURITY-REVIEW §5.4).
 
 **Not done / Requires Mark:** the Decepticon tool run (`decepticon.yml`: not yet run: needs a repo secret from Ram;
 upstream removed the action after 8d4f4f6; never counted as a pass); Keycloak end-session on portal sign-out; an idle

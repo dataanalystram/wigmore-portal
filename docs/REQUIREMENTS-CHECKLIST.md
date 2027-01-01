@@ -1,6 +1,6 @@
 # Requirements traceability
 
-M12 (1 Jan 2027): run FINALRUN on `FINALSHA` (branch `m12`, PR #3), all nine jobs green; M12 rows at the end of the table.
+M12 (1 Jan 2027): run 53084018266 on `1b93a3c` (branch `m12`, PR #3), all nine jobs green; M12 rows at the end of the table.
 
 M11 final 31 Dec 2026: run 53049168612 on `4c4bff3` (branch `m11`, PR #2), all nine jobs green (correction: an earlier version of this line called run 52893907044 all green; it had 8 of 9). M11 rows at the end. The M10 line below is kept as it was, with one correction: its "DB 32/32" counted 32 reported tests of 34 defined (each DB file's last test was cut off by process.exit in after(); fixed in M11).
 
@@ -115,9 +115,9 @@ Evidence files referred to as local-*.txt are in docs/evidence/ (for example loc
 | M11.8 | Legacy e2e on Firefox and WebKit | item 8 | Partial | CI run 53049168612 (jobs `e2e-xbrowser (firefox|webkit)`): firefox 35/35 + 9/9, webkit 35/35 + 9/9 with 1 PARTIAL step | Firefox done. WebKit: the Runner controls reload runs as goto(same URL) because of a Playwright 1.56.1 WebKit crash (MILESTONES M11 closeout). Playwright WebKit on Linux is not Safari |
 | M11.9 | Decision register tiers | item 9 | Done | `docs/DECISION-REGISTER.md` (the deliverable) | Decisions are Mark's (Requires Mark) |
 | M11.10 | Final matrix and freeze | item 10 | Done | CI run 53049168612: all nine jobs green; `docs/COVERAGE-MATRIX.md` M11 and UNTESTED sections; PR #2 ready for review, not merged | UNTESTED: real Keycloak, real proxy/TLS, real email, real Safari and devices, screen reader, file uploads |
-| M12.1 | Decepticon-method review: findings F12 onwards, each proven by a failing test before its fix | M12 brief, tasks 1–2 | Done | Red: run 53079817734 (job `test` 164366741096): unit-m12 2 fail, db-m12 7 fail. Green: run FINALRUN (job `test`): unit-m12 7/7, db-m12 11/11 | docs/SECURITY-REVIEW.md §5: F12–F14 Medium, F15–F16 Low, H1 hardening |
-| M12.2 | Server-side session revocation (migration 008, session id in the cookie, sign out everywhere, e2e copied-cookie test) | task 3 | Done | Run FINALRUN (job `test`): db-m12 `sessions: …` ×4, db-test `rls: the identity resolver …`, guard 5/5, e2e-m12 `Sessions: …` ×3, e2e-faults 4/4 | Keycloak end-session: Requires Mark |
-| M12.3 | Journey templates: migration committed, `standard` seeded, template on the stage tracker, admin create → publish → customer sees it | task 4 | Done | Run FINALRUN (jobs `e2e-admin` 20/20, `test` e2e-m12, `migration-snapshot` current) | |
-| M12.4 | Chat: no `role="alert"` inside the live log | task 5 | Done | Run FINALRUN (job `test`): e2e-m12 `Conversation: an error note is announced by the log only …` | Real screen reader UNTESTED (U5) |
+| M12.1 | Decepticon-method review: findings F12 onwards, each proven by a failing test before its fix | M12 brief, tasks 1–2 | Done | Red: run 53079817734 (job `test` 164366741096): unit-m12 2 fail, db-m12 7 fail. Green: run 53084018266 (job `test`): unit-m12 7/7, db-m12 11/11 | docs/SECURITY-REVIEW.md §5: F12–F14 Medium, F15–F16 Low, H1 hardening |
+| M12.2 | Server-side session revocation (migration 008, session id in the cookie, sign out everywhere, e2e copied-cookie test) | task 3 | Done | Run 53084018266 (job `test`): db-m12 `sessions: …` ×4, db-test `rls: the identity resolver …`, guard 5/5, e2e-m12 `Sessions: …` ×3, e2e-faults 4/4 | Keycloak end-session: Requires Mark |
+| M12.3 | Journey templates: migration committed, `standard` seeded, template on the stage tracker, admin create → publish → customer sees it | task 4 | Done | Run 53084018266 (jobs `e2e-admin` 20/20, `test` e2e-m12, `migration-snapshot` current) | |
+| M12.4 | Chat: no `role="alert"` inside the live log | task 5 | Done | Run 53084018266 (job `test`): e2e-m12 `Conversation: an error note is announced by the log only …` | Real screen reader UNTESTED (U5) |
 | M12.5 | Decepticon tool run | task 6 | Not started | `decepticon.yml` not yet run: needs a repo secret from Ram; upstream removed the action after 8d4f4f6. Never counted as a pass | Requires Mark (paid model usage) |
-| M12.6 | One fully green run: 9 jobs, authz matrix, supply chain, SBOM | task 7 | Done | Run FINALRUN on `FINALSHA`: 9 of 9 jobs green (docs/SECURITY-REVIEW.md §5.4) | |
+| M12.6 | One fully green run: 9 jobs, authz matrix, supply chain, SBOM | task 7 | Done | Run 53084018266 on `1b93a3c`: 9 of 9 jobs green (docs/SECURITY-REVIEW.md §5.4) | |

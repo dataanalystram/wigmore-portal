@@ -403,4 +403,21 @@ db-m11 10/10), so the failures are the findings, not a broken fixture. Observed 
 job's first step fails with "Decepticon scan not run" when the secret is missing, and no CI gate depends on it.
 
 ### 5.4 Final CI evidence (M12)
-FINAL_CI_PLACEHOLDER
+Run **53084018266** on `1b93a3c` (branch `m12`, PR #3): **9 of 9 jobs green**
+(https://github.com/dataanalystram/wigmore-portal/actions/runs/53084018266). Counts below are read from each job's log.
+
+| Job (id) | Result |
+|---|---|
+| `test` (164380267728) | unit 82/82, contract 31/31, guard 5/5; migrate-verified 3 Payload + 8 portal, `portal_app` non-privileged, RLS forced; db-test 27/27, db-m10 8/8, db-m11 10/10; M12 tests: unit-m12 7/7, db-m12 11/11; client bundle (production) 89 files clean; headers-check 219 passed, 0 failed; production `POST /auth/dev` json 404, form 404, persona markup on `/sign-in` 0; e2e (Chromium) 36/36, axe pages 68; e2e-m10 (full) 14/14; e2e-m11 16/16; e2e-m12 7/7; authz matrix 983 passed, 0 failed (session 18, csrf 78, authn 17, input 54, idor 653, role 26, payload 29, pages 108); e2e-faults 4/4 |
+| `e2e-xbrowser (firefox)` (164380267801) | e2e 36/36, axe pages 68, 0 console error lines; e2e-m10 (core) 9/9 |
+| `e2e-xbrowser (webkit)` (164380267690) | e2e 36/36, axe pages 68; e2e-m10 (core) 9/9. **PARTIAL 1** (workaround, not a pass of the original step): the Runner-controls reload step runs as `goto(same URL)` because of the upstream WebKit 26 build 2215 reload crash. Console: 68 error lines, all classified (2 expected 4xx from negative tests, 1 documented WebKit prefetch abort, 65 screenshot-injected `<style>` CSP refusals), 0 other |
+| `e2e-admin` (164380267723) | Chromium 20/20 (includes the two journey-template tests) |
+| `migration-snapshot` (164380267819) | snapshot current: `migrate:create` generated nothing |
+| `dependencies` (164380267411) | npm audit (production): critical 0, high 0, moderate 5, low 0; supply-chain-check 147 passed, 0 failed; SBOM CycloneDX 1.5, 478 components (artifact `sbom-cyclonedx`, id 18378109891) |
+| `static-analysis` (164380267598) | Semgrep 1.183.0: 151 rules on 184 files, 0 findings |
+| `secrets-scan` (164380267968) | gitleaks: no leaks found |
+| `compose-smoke` (164380267706) | app container healthy; `/sign-in` 200, `/admin` 200 (login redirect), `/admin/login` 200 |
+
+Per browser: Chromium e2e 36/36 + m10 14/14 + m11 16/16 + m12 7/7 + admin 20/20; Firefox e2e 36/36 + m10 core 9/9;
+WebKit e2e 36/36 (1 PARTIAL as above) + m10 core 9/9. M12 e2e runs in Chromium only.
+The docs-only commit that records this run has its own CI run, named in PR #3.
