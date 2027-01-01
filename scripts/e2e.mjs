@@ -38,6 +38,15 @@ const EXPECTED_4XX = /^Failed to load resource: the server responded with a stat
 // control checks." error. WebKit only, that exact shape only; counted and listed in test-results/e2e-webkit-console.json,
 // never dropped silently. Real Safari: UNTESTED.
 const WEBKIT_PREFETCH_ABORT = /^uncaught: \S*[?&]_rsc=[A-Za-z0-9_-]+ due to access control checks\.?$/
+// Documented harness allowance (security pass F7, docs/SECURITY-REVIEW.md): in WebKit only, Playwright's screenshotter
+// appends a <style> to the page (playwright-core src/server/screenshotter.ts inPagePrepareForScreenshots: "In WebKit, sync
+// the animations" + caret/animation styles); Chromium and Firefox run it in an isolated world the page's CSP does not
+// cover. The portal's style-src-elem (nonce, no 'unsafe-inline') correctly refuses it. Counted only when the line is the
+// exact CSP stylesheet refusal AND arrived while a screenshot was being taken (shot() window); listed in the console
+// result file. The same refusal at any other time is a failure. The "CSP: no securitypolicyviolation" test proves the
+// pages themselves violate nothing when no screenshot is taken.
+const WEBKIT_SHOT_CSP = /^Refused to apply a stylesheet because its hash, its nonce, or 'unsafe-inline' does not appear in the style-src directive/
+let shooting = 0
 // Browser-process crashes are failures; record where they happened (last main-frame URLs) so the report can say.
 const crashes = []
 // Browser-specific workarounds that changed HOW a step ran (not whether it was asserted); reported, listed as Partial.
@@ -59,7 +68,7 @@ function watch(page) {
       return r }
   }
   page.on('crash', () => { crashes.push({ trail: [...trail] }); console.log(`       ${BROWSER} page crashed after: ${trail.join(' → ')}`) })
-  page.on('console', (m) => { if (m.type() === 'error') consoleLog.push({ url: page.url(), text: m.text().slice(0, 400) }) })
+  page.on('console', (m) => { if (m.type() === 'error') consoleLog.push({ url: page.url(), text: m.text().slice(0, 400), duringScreenshot: shooting > 0 }) })
   page.on('pageerror', (e) => consoleLog.push({ url: page.url(), text: `uncaught: ${String(e?.message ?? e).slice(0, 400)}` }))
 }
 const newContext = browser.newContext.bind(browser)
@@ -126,7 +135,8 @@ async function complete(page) {
 }
 const shot = async (page, name, full = false) => {
   if (full) await page.evaluate(() => window.scrollTo(0, 0)) // a full-page capture taken mid-scroll drew the sticky header half-way down
-  await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: full, animations: 'disabled' })
+  shooting++
+  try { await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: full, animations: 'disabled' }); await page.waitForTimeout(150) } finally { shooting-- }
 }
 
 console.log(`E2E against ${BASE}`)
@@ -897,12 +907,27 @@ await t('Keyboard: skip link and focus-visible ring on the discovery runner', as
   expect(outline !== 'none', 'focus ring visible'); await s.ctx.close()
 })
 
+await t('CSP: no securitypolicyviolation on public and signed-in pages when no screenshot is taken (style-src-elem nonce, F7)', async () => {
+  const s = await as('sam')
+  await s.ctx.addInitScript(() => { window.__cspv = []; document.addEventListener('securitypolicyviolation', (e) => window.__cspv.push(`${e.effectiveDirective} ${e.blockedURI}`)) })
+  const seen = []
+  for (const path of ['/', '/sign-in', '/explore/improve-education', '/workspace', '/workspace/account']) {
+    await s.page.goto(path); await s.page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {})
+    const v = await s.page.evaluate(() => window.__cspv ?? ['listener missing'])
+    seen.push(`${path}:${v.length}`)
+    expect(v.length === 0, `${path}: ${v.length} CSP violations: ${v.slice(0, 4).join(' | ')}`)
+  }
+  console.log(`       csp violations per page (no screenshots): ${seen.join(' ')}`)
+  await s.ctx.close()
+})
+
 await t('Console: no page logged an error or an uncaught exception (expected 4xx resource lines counted separately)', async () => {
   const aborted = BROWSER === 'webkit' ? consoleLog.filter((c) => WEBKIT_PREFETCH_ABORT.test(c.text)) : []
-  const bad = consoleLog.filter((c) => !EXPECTED_4XX.test(c.text) && !aborted.includes(c))
-  const expected = consoleLog.length - bad.length - aborted.length
-  if (BROWSER !== 'chromium') writeFileSync(`test-results/e2e-${BROWSER}-console.json`, JSON.stringify({ expected4xx: expected, webkitPrefetchAborts: aborted, errors: bad }, null, 2))
-  console.log(`       console: ${consoleLog.length} error lines; ${expected} expected 4xx resource lines from negative tests; ${aborted.length} documented WebKit prefetch aborts; ${bad.length} other`)
+  const shotCsp = BROWSER === 'webkit' ? consoleLog.filter((c) => c.duringScreenshot && WEBKIT_SHOT_CSP.test(c.text)) : []
+  const bad = consoleLog.filter((c) => !EXPECTED_4XX.test(c.text) && !aborted.includes(c) && !shotCsp.includes(c))
+  const expected = consoleLog.length - bad.length - aborted.length - shotCsp.length
+  if (BROWSER !== 'chromium') writeFileSync(`test-results/e2e-${BROWSER}-console.json`, JSON.stringify({ expected4xx: expected, webkitPrefetchAborts: aborted, webkitScreenshotStyleRefusals: shotCsp, errors: bad }, null, 2))
+  console.log(`       console: ${consoleLog.length} error lines; ${expected} expected 4xx resource lines from negative tests; ${aborted.length} documented WebKit prefetch aborts; ${shotCsp.length} WebKit screenshot-injected <style> refusals; ${bad.length} other`)
   expect(bad.length === 0, `console errors: ${bad.slice(0, 8).map((c) => `${new URL(c.url || BASE).pathname}: ${c.text}`).join(' || ')}`)
 })
 
