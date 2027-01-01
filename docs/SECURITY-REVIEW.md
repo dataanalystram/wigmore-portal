@@ -151,7 +151,15 @@ they found something.
   `-elem`/`-attr` support, which CSP3 browsers ignore.
 - **Tests.** headers-check: `style-src-elem without 'unsafe-inline', with the response nonce`, `style-src-attr
   'unsafe-inline' only`, `no inline <style> element without the nonce`; e2e console checks (no CSP violation) in
-  Chromium (`e2e`, `e2e-m10`, `e2e-m11`), Firefox and WebKit (`e2e-xbrowser`).
+  Chromium (`e2e`, `e2e-m10`, `e2e-m11`), Firefox and WebKit (`e2e-xbrowser`); e2e `CSP: no securitypolicyviolation on
+  public and signed-in pages when no screenshot is taken (style-src-elem nonce, F7)` (a `securitypolicyviolation`
+  listener on 5 pages, all three browsers).
+- **WebKit harness note.** Run `53057306430` (job `e2e-xbrowser (webkit)`) logged "Refused to apply a stylesheet …" 65
+  times (legacy suite) and 16 times (M10 core). Cause: Playwright's screenshotter appends a `<style>` to the page in
+  WebKit (`playwright-core/src/server/screenshotter.ts`, `inPagePrepareForScreenshots`); Chromium and Firefox inject it
+  from an isolated world the page CSP does not cover. The policy refusing it is correct. The console check now counts
+  that exact line separately **only** when it arrives inside a screenshot window (listed as
+  `webkitScreenshotStyleRefusals` in the console result file); the same line at any other time still fails.
 - **Why attributes stay inline.** ~100 React `style={{…}}` props, some computed per render (e.g. select widths in
   `internal/evidence/page.tsx:45-49`); nonces do not apply to attributes and hashes would need `'unsafe-hashes'` plus a
   hash per value. An attribute carries no selectors and cannot run code. Moving them to classes is a UI refactor left
