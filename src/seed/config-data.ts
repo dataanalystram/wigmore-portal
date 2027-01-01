@@ -2,6 +2,8 @@
  * Seeded demonstration CONFIGURATION (Payload). Fictional and clearly labelled: pathways are demonstration
  * knowledge, not Wigmore commercial offerings; packages and prices are fictional (prompt §16, §23).
  */
+import { DEFAULT_TEMPLATE } from '../engine/journeyTemplate'
+
 const o = (...pairs: [string, string][]) => pairs.map(([value, label]) => ({ value, label }))
 const q = (x: Record<string, unknown>) => ({ required: true, allowUnknown: true, allowNA: false, sensitivity: 'internal', retention: 'until-journey-closed', ...x })
 
@@ -56,6 +58,9 @@ export const QUESTION_SETS = [
     ...outcomeQs([['hours_saved', 'Hours saved per week'], ['cost_per_account', 'Cost to serve per account (EUR)']]),
   ] },
 ]
+
+/** M12: journey templates (Payload journey-templates). `standard` is the built-in template, so the stage labels stay as before. */
+export const JOURNEY_TEMPLATES = [{ ...DEFAULT_TEMPLATE, description: 'The stages every objective uses unless an administrator publishes another template for it.', owner: 'Experience team (demo)' }]
 
 export const OBJECTIVES = [
   { key: 'improve-onboarding', title: 'Shorten customer onboarding', summary: 'Get new accounts to first value faster with structured, self-serve onboarding.', keywords: ['onboard', 'onboarding', 'time to value', 'first value', 'ramp'], products: ['skilljar'], questionSetKey: 'education', journeyTemplateKey: 'standard', sort: 1, ontologyRef: 'axiom:objective/onboarding (unconfirmed)' },

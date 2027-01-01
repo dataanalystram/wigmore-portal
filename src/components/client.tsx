@@ -4,7 +4,11 @@ import { useRouter } from 'next/navigation'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 export async function postJSON<T = unknown>(url: string, body: unknown): Promise<{ ok: boolean; status: number; data: T & { error?: string; detail?: unknown } }> {
-  const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), credentials: 'same-origin' })
+  // A request that never got an answer (offline, or cancelled because the person navigated away: Firefox rejects it with
+  // "NetworkError when attempting to fetch resource", run 52890430573) is a failed save, not an uncaught exception.
+  let r: Response
+  try { r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), credentials: 'same-origin' }) }
+  catch { return { ok: false, status: 0, data: { error: 'Not saved. Check your connection and try again.' } as T & { error?: string; detail?: unknown } } }
   const data = await r.json().catch(() => ({}))
   return { ok: r.ok, status: r.status, data }
 }
@@ -20,6 +24,8 @@ export function Toasts() {
       setTimeout(() => setItems((x) => x.filter((i) => i.id !== id)), 4200)
     }
     window.addEventListener('portal-toast', on)
+    // Marks the page interactive (React has attached its handlers): tests wait for it instead of racing hydration.
+    document.documentElement.setAttribute('data-hydrated', '')
     return () => window.removeEventListener('portal-toast', on)
   }, [])
   return (
@@ -46,6 +52,22 @@ export function ActionButton({ url, body, children, className = 'btn btn-primary
         else router.refresh()
       }}>{children}</button>
   )
+}
+
+/**
+ * M12: end every session of this person (other browsers and devices too), server-side (portal.sessions). Copies of any
+ * of those cookies are refused from the next request. Confirms in words, then signs out here as well.
+ */
+export function SignOutEverywhere() {
+  const router = useRouter()
+  const [busy, setBusy] = useState(false)
+  return <button type="button" className="btn btn-secondary btn-sm" data-testid="sign-out-everywhere" data-loading={busy} disabled={busy} onClick={async () => {
+    setBusy(true)
+    const r = await postJSON('/auth/sign-out', { everywhere: true })
+    setBusy(false)
+    if (!r.ok) { toast(r.data.error ?? 'Other sessions could not be ended. Try again.', 'err'); return }
+    toast('Signed out on every device'); router.push('/'); router.refresh()
+  }}>Sign out everywhere</button>
 }
 
 export function SignOut() {

@@ -7,11 +7,13 @@ import { decide, placementOf, type Action, type Decision, type Exposure, type Pl
 import { progress, step, summarize, validateAnswer, visibleQuestions } from '../engine/discovery'
 import { buildRoadmap, type Pathway } from '../engine/recommend'
 import { fingerprint, NEEDS_COMMENT, priceDraft, transition, type Capability, type ProposalStatus } from '../engine/commercial'
-import { isDelayed } from '../engine/outcomes'
+import { achievement, isDelayed, outcomeHistory, outcomeTransition, type ReviewRow, type VersionRow, type VersionView } from '../engine/outcomes'
 import { emphasise, experienceFor } from '../engine/experience'
+import { DEFAULT_TEMPLATE, journeyStages } from '../engine/journeyTemplate'
 import { inAppNotices, selectEngagements } from './engagement'
 import type { Answers, AnswerState, Ctx, QuestionSet } from '../engine/types'
 import { localPorts } from '../integration/local'
+import { routeCommercialReview, routeDiscoveryReview, routeOutcomeVerification } from './actions'
 import * as cfg from './config'
 import * as repo from './repo'
 import { has, canAuthorProposal, canContribute, UUID, type Actor } from './types'
@@ -132,10 +134,21 @@ export async function loadJourney(a: Actor, id: string, opts: { engagement?: boo
     // One transaction = one client: its queries run one after another (pg forbids concurrent queries on a client).
     const [qs, obj] = await Promise.all([cfg.questionSet(j.question_set_key, j.question_set_version), cfg.objective(j.objective_key)])
     if (!qs) throw new HttpError(500, 'Pinned question set version is missing.')
+    // M12: the objective's journey template names and explains the stages (the stage itself always comes from the journey).
+    const template = (await cfg.journeyTemplate(obj?.journeyTemplateKey)) ?? DEFAULT_TEMPLATE
+    const stages = journeyStages(template, j.stage)
     const answers = await repo.getAnswers(t, id)
     const rec = await repo.latestRecommendation(t, id), roadmap = await repo.latestRoadmap(t, id), proposal = await repo.proposalFor(t, id)
-    const milestones = await repo.milestones(t, id), outcomes = await repo.outcomes(t, id), decisions = await repo.decisionLog(t, id), revs = await repo.revisions(t, id)
-    return { journey: j, objective: obj, qs, answers, progress: progress(qs, answers), summary: summarize(qs, answers), recommendation: rec, roadmap, proposal, milestones, outcomes, decisions, revisions: revs, engagements, notices }
+    const milestones = await repo.milestones(t, id), decisions = await repo.decisionLog(t, id), revs = await repo.revisions(t, id)
+    // M11: each outcome with its version history, reviews and what this actor may do with it.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const outcomes: (Record<string, any> & { history: VersionView[]; caps: { contributor: boolean; reviewer: boolean; authored: boolean } })[] = []
+    for (const o of await repo.outcomes(t, id)) {
+      const versions = (await t.query(`SELECT v.version, v.kind, v.actual, v.source, v.created_by, v.created_at, p.display_name AS by FROM portal.outcome_versions v LEFT JOIN portal.people_in_scope p ON p.id = v.created_by WHERE v.outcome_id = $1 ORDER BY v.version, v.id`, [o.id])).rows as VersionRow[]
+      const reviews = (await t.query(`SELECT r.version, r.decision, r.reviewer, r.reason, r.at, p.display_name AS reviewer_name FROM portal.outcome_verifications r LEFT JOIN portal.people_in_scope p ON p.id = r.reviewer WHERE r.outcome_id = $1 ORDER BY r.at`, [o.id])).rows as ReviewRow[]
+      outcomes.push({ ...o, history: outcomeHistory(versions, reviews), caps: await outcomeCaps(t, a, o) })
+    }
+    return { journey: j, objective: obj, template: { key: template.key, title: template.title }, stages, qs, answers, progress: progress(qs, answers), summary: summarize(qs, answers), recommendation: rec, roadmap, proposal, milestones, outcomes, decisions, revisions: revs, engagements, notices }
   })
 }
 
@@ -170,8 +183,11 @@ export async function completeDiscovery(a: Actor, journeyId: string) {
   if (!canContribute(a) || has(a, 'partner')) throw FORBIDDEN()
   const [objectives, pathways] = await Promise.all([cfg.objectives(), cfg.pathways()])
   return repo.tx(a, async (t) => {
-    const j = await repo.getJourney(t, a, journeyId)
+    // Security F12: lock the journey row, then refuse a journey past the editable stages. Without both, completing
+    // discovery on a journey in approve/deliver/measure (or racing a proposal submission) pulled it back to recommend.
+    const j = await repo.lockJourney(t, a, journeyId)
     if (!j) throw NOT_AVAILABLE()
+    if (!EDITABLE_STAGES.includes(j.stage)) { await repo.audit(t, a, 'complete_discovery', 'journey', j.id, 'denied', j.org_id); throw new HttpError(409, 'Discovery is closed for this journey: its proposal is in review or delivery has started.') }
     const qs = (await cfg.questionSet(j.question_set_key, j.question_set_version)) as QuestionSet
     const answers = await repo.getAnswers(t, j.id)
     const p = progress(qs, answers)
@@ -192,6 +208,7 @@ export async function completeDiscovery(a: Actor, journeyId: string) {
       const run = await ports.executor.execute(ctx, wf.workflowKey, `roadmap:${j.id}:${recId}`)
       if (run.status === 'succeeded' && !run.duplicate) await t.query('INSERT INTO portal.roadmaps (journey_id, org_id, recommendation_id, body) VALUES ($1,$2,$3,$4)', [j.id, j.org_id, recId, buildRoadmap(pw, new Date(Date.now() + 14 * 86400000))])
     }
+    await routeDiscoveryReview(t, a, j, recId) // item 4: the delegated consultant reviews the completed discovery
     const d = await runDecision(t, a, 'discovery_completed', { journey: { ...j, stage: 'recommend' }, answers, slot: 'next_action' })
     return { recommendationId: recId, next: d?.action ?? null }
   })
@@ -203,7 +220,9 @@ const capsOf = (a: Actor): Capability[] => [...(canAuthorProposal(a) ? ['author'
 export async function createDraftProposal(a: Actor, journeyId: string) {
   if (!canAuthorProposal(a)) throw FORBIDDEN()
   return repo.tx(a, async (t) => {
-    const j = await repo.getJourney(t, a, journeyId)
+    // Security F14: the journey row lock serialises concurrent "prepare draft" requests, so the live-proposal check below
+    // sees a draft committed meanwhile; the partial unique index proposals_one_live (db/portal/008) is the guarantee.
+    const j = await repo.lockJourney(t, a, journeyId)
     if (!j) throw NOT_AVAILABLE()
     const existing = await repo.proposalFor(t, j.id)
     // One live proposal per journey; after a decline or a withdrawal a fresh draft (new proposal, v1) may be prepared.
@@ -223,7 +242,8 @@ export async function createDraftProposal(a: Actor, journeyId: string) {
       timeline: { start: rm.body.stages[0]?.start, end: rm.body.stages.at(-1)?.end, totalEffortDays: rm.body.totalEffortDays },
       pricing: pkg ? priceDraft(pkg) : null,
     }
-    const pid = (await t.query(`INSERT INTO portal.proposals (journey_id, org_id, status, current_version, created_by) VALUES ($1,$2,'draft',1,$3) RETURNING id`, [j.id, j.org_id, a.principalId])).rows[0].id
+    const pid = (await t.query(`INSERT INTO portal.proposals (journey_id, org_id, status, current_version, created_by) VALUES ($1,$2,'draft',1,$3) RETURNING id`, [j.id, j.org_id, a.principalId])
+      .catch((e) => { if ((e as { code?: string }).code === '23505') throw new HttpError(409, 'A proposal already exists for this journey.'); throw e })).rows[0].id
     await t.query('INSERT INTO portal.proposal_versions (proposal_id, version, org_id, body, fingerprint, created_by) VALUES ($1,1,$2,$3,$4,$5)', [pid, j.org_id, body, fingerprint(body), a.principalId])
     await repo.setStage(t, a, j, 'validate', 'proposal_drafted')
     await repo.audit(t, a, 'create', 'proposal', pid, 'allowed', j.org_id)
@@ -276,6 +296,8 @@ export async function proposalAction(a: Actor, proposalId: string, input: { acti
     } else if (input.action === 'submit') {
       await t.query(`UPDATE portal.proposals SET status = 'in_review', updated_at = now() WHERE id = $1`, [p.id])
       await repo.setStage(t, a, j, 'approve', 'proposal_submitted')
+      const reviewRound = (await t.query('SELECT count(*)::int AS n FROM portal.approvals WHERE proposal_id = $1 AND version = $2', [p.id, v.version])).rows[0].n as number
+      await routeCommercialReview(t, a, j, p.id, v.version, v.created_by, reviewRound) // item 4: assigned approvers, never the author
       const d = await runDecision(t, a, 'proposal_submitted', { journey: j })
       if (d?.action.type === 'notify_reviewer' && d.action.templateKey) {
         const tpl = await cfg.engagementTemplate(d.action.templateKey)
@@ -353,17 +375,75 @@ export async function updateMilestone(a: Actor, milestoneId: string, status: 'pl
 export async function recordOutcome(a: Actor, outcomeId: string, input: { actual: number; evidence: string }) {
   return repo.tx(a, async (t) => {
     // Same order as updateMilestone: existence (under RLS) before role, so outsiders always get the 404.
-    const o = UUID.test(outcomeId) ? (await t.query('SELECT * FROM portal.outcomes WHERE id = $1', [outcomeId])).rows[0] : null
+    const o = UUID.test(outcomeId) ? (await t.query('SELECT * FROM portal.outcomes WHERE id = $1 FOR UPDATE', [outcomeId])).rows[0] : null
     if (!o) { await repo.audit(t, a, 'update', 'outcome', UUID.test(outcomeId) ? outcomeId : null, 'denied'); throw NOT_AVAILABLE() }
-    if (!has(a, 'consultant', 'customer')) { await repo.audit(t, a, 'update', 'outcome', o.id, 'denied', o.org_id); throw FORBIDDEN() }
-    const ev = [...(o.evidence ?? []), { label: input.evidence.slice(0, 200), recordedAt: new Date().toISOString().slice(0, 10), source: 'portal', by: a.name }]
-    await t.query('UPDATE portal.outcomes SET actual = $2, evidence = $3, updated_at = now() WHERE id = $1', [o.id, input.actual, JSON.stringify(ev)])
+    const tr = outcomeTransition(o.status, 'record', await outcomeCaps(t, a, o))
+    if (!tr.ok) { await repo.audit(t, a, 'update', 'outcome', o.id, 'denied', o.org_id); throw new HttpError(tr.status, tr.error) }
+    // M11: every recorded result is a new, append-only version (db/portal/006); the outcome row mirrors the latest.
+    const version = o.current_version + 1
+    const source = input.evidence.trim().slice(0, 200)
+    await t.query(`INSERT INTO portal.outcome_versions (outcome_id, org_id, journey_id, version, kind, actual, source, created_by) VALUES ($1,$2,$3,$4,'result',$5,$6,$7)`, [o.id, o.org_id, o.journey_id, version, input.actual, source, a.principalId])
+    const ev = [...(o.evidence ?? []), { label: source, recordedAt: new Date().toISOString().slice(0, 10), source: 'portal', by: a.name }]
+    await t.query(`UPDATE portal.outcomes SET actual = $2, evidence = $3, current_version = $4, status = 'result_recorded', updated_at = now() WHERE id = $1`, [o.id, input.actual, JSON.stringify(ev), version])
     await repo.audit(t, a, 'update', 'outcome', o.id, 'allowed', o.org_id)
     const j = (await repo.getJourney(t, a, o.journey_id))!
-    await repo.event(t, a, o.org_id, j.id, 'outcome_recorded', { outcome: o.id })
+    await repo.event(t, a, o.org_id, j.id, 'outcome_recorded', { outcome: o.id, version })
     if (j.stage === 'deliver') await repo.setStage(t, a, j, 'measure', 'measurement_started') // first measured actual: the journey is now measured against its baseline
     await runDecision(t, a, 'outcome_recorded', { journey: j, slot: 'content' })
-    return { ok: true }
+    return { ok: true, version, status: tr.to }
+  })
+}
+
+/** What this actor may do with one outcome (visible under RLS already). */
+async function outcomeCaps(t: Tx, a: Actor, o: { id: string; org_id: string }) {
+  const contributor = has(a, 'consultant', 'customer') && a.orgIds.includes(o.org_id)
+  const reviewer = has(a, 'approver', 'consultant') && (await t.query('SELECT portal.is_outcome_reviewer($1, $2) AS ok', [a.principalId, o.org_id])).rows[0].ok === true
+  const authored = (await t.query('SELECT 1 FROM portal.outcome_versions WHERE outcome_id = $1 AND created_by = $2 LIMIT 1', [o.id, a.principalId])).rowCount === 1
+  return { contributor, reviewer, authored }
+}
+
+/**
+ * Outcome verification (M11 item 2): submit evidence → request verification → verified | returned (reason required).
+ * The service answers clearly; the database (db/portal/006 triggers, forced RLS, insert-only grants) is the guarantee.
+ * Verification emits `outcome.verified` into journey_events (not a rule trigger: no Payload trigger list change).
+ */
+export async function outcomeAction(a: Actor, outcomeId: string, input: { action: 'submit_evidence' | 'request_verification' | 'verify' | 'return'; reference?: string; reason?: string; version?: number }) {
+  return repo.tx(a, async (t) => {
+    const o = UUID.test(outcomeId) ? (await t.query('SELECT * FROM portal.outcomes WHERE id = $1 FOR UPDATE', [outcomeId])).rows[0] : null
+    if (!o) { await repo.audit(t, a, input.action, 'outcome', UUID.test(outcomeId) ? outcomeId : null, 'denied'); throw NOT_AVAILABLE() }
+    const tr = outcomeTransition(o.status, input.action, await outcomeCaps(t, a, o), { reason: input.reason })
+    if (!tr.ok) { await repo.audit(t, a, input.action, 'outcome', o.id, 'denied', o.org_id); throw new HttpError(tr.status, tr.error) }
+    // Security F13: a review is for the version the reviewer saw. Without this, a verify sent for v1 verified a v2 recorded,
+    // evidenced and put up for verification after the reviewer opened the page.
+    if (input.action === 'verify' || input.action === 'return') {
+      if (typeof input.version !== 'number') throw new HttpError(422, 'Say which version you reviewed.')
+      if (input.version !== o.current_version) { await repo.audit(t, a, input.action, 'outcome', o.id, 'denied', o.org_id); throw new HttpError(409, 'A newer result was recorded since you opened this. Reload and review the current version.') }
+    }
+    const j = (await repo.getJourney(t, a, o.journey_id))!
+    if (input.action === 'submit_evidence') {
+      const ref = (input.reference ?? '').trim()
+      if (ref.length < 3) throw new HttpError(422, 'Name the evidence (for example the report it comes from).')
+      await t.query(`INSERT INTO portal.outcome_versions (outcome_id, org_id, journey_id, version, kind, source, created_by) VALUES ($1,$2,$3,$4,'evidence',$5,$6)`, [o.id, o.org_id, o.journey_id, o.current_version, ref.slice(0, 200), a.principalId])
+      await t.query(`UPDATE portal.outcomes SET status = 'evidence_submitted', updated_at = now() WHERE id = $1`, [o.id])
+      await repo.event(t, a, o.org_id, j.id, 'outcome_evidence_submitted', { outcome: o.id, version: o.current_version })
+    } else if (input.action === 'request_verification') {
+      await t.query(`UPDATE portal.outcomes SET status = 'verification_pending', updated_at = now() WHERE id = $1`, [o.id])
+      await repo.event(t, a, o.org_id, j.id, 'outcome_verification_requested', { outcome: o.id, version: o.current_version })
+      await routeOutcomeVerification(t, a, j, o.id, o.current_version) // item 4: assigned to the authorised reviewers
+    } else {
+      const decision = input.action === 'verify' ? 'verified' : 'returned'
+      await t.query(`INSERT INTO portal.outcome_verifications (outcome_id, org_id, journey_id, version, decision, reviewer, reason) VALUES ($1,$2,$3,$4,$5,$6,$7)`, [o.id, o.org_id, o.journey_id, o.current_version, decision, a.principalId, input.reason?.trim().slice(0, 1000) || null])
+      if (decision === 'verified') {
+        await t.query(`UPDATE portal.outcomes SET status = 'verified', verified_version = current_version, updated_at = now() WHERE id = $1`, [o.id])
+        const r = (await t.query(`SELECT actual FROM portal.outcome_versions WHERE outcome_id = $1 AND version = $2 AND kind = 'result'`, [o.id, o.current_version])).rows[0]
+        await repo.event(t, a, o.org_id, j.id, 'outcome.verified', { outcome: o.id, version: o.current_version, achievement: achievement({ target: Number(o.target), actual: r ? Number(r.actual) : null, direction: o.direction }) })
+      } else {
+        await t.query(`UPDATE portal.outcomes SET status = 'returned', updated_at = now() WHERE id = $1`, [o.id])
+        await repo.event(t, a, o.org_id, j.id, 'outcome_returned', { outcome: o.id, version: o.current_version })
+      }
+    }
+    await repo.audit(t, a, input.action, 'outcome', o.id, 'allowed', o.org_id)
+    return { status: tr.to, version: o.current_version }
   })
 }
 

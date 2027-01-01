@@ -16,6 +16,7 @@ import * as cfg from './config'
 import * as repo from './repo'
 import { HttpError, journeyHref, renderAction, runDecision } from './services'
 import { has, UUID, type Actor } from './types'
+import { routeHelpRequest } from './actions'
 import type { Tx } from '../db/withActor'
 
 export type EngagementView = {
@@ -59,9 +60,11 @@ export async function recordInteraction(a: Actor, input: { kind: 'clicked' | 'di
     if (!d || d.actor !== a.principalId) throw new HttpError(404, 'This item is not available to you.')
     const org = d.org_id ?? a.orgIds[0] ?? null
     if (!org) return { recorded: false }
-    const dup = (await t.query(`SELECT 1 FROM portal.journey_events WHERE actor = $1 AND event = $2 AND data->>'correlationId' = $3 LIMIT 1`, [a.principalId, `engagement_${input.kind}`, input.correlationId])).rowCount
-    if (!dup) await repo.event(t, a, org, d.journey_id, `engagement_${input.kind}`, { ruleId: d.rule_id, ruleVersion: d.rule_version, correlationId: input.correlationId })
-    return { recorded: !dup }
+    // Security F16: one interaction per person, kind and decision, decided by the unique index journey_events_interaction_once
+    // (db/portal/008) rather than a check-then-insert, which parallel requests all passed.
+    const r = await t.query(`INSERT INTO portal.journey_events (org_id, journey_id, event, actor, data) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,
+      [org, d.journey_id, `engagement_${input.kind}`, a.principalId, { ruleId: d.rule_id, ruleVersion: d.rule_version, correlationId: input.correlationId }])
+    return { recorded: r.rowCount === 1 }
   })
 }
 
@@ -91,6 +94,7 @@ export async function requestHelp(a: Actor, journeyId: string, input: { note?: s
     const j = await repo.getJourney(t, a, journeyId)
     if (!j || !a.orgIds.includes(j.org_id)) throw new HttpError(404, 'This item is not available to you.')
     await repo.event(t, a, j.org_id, j.id, 'help_requested', { stage: j.stage })
+    await routeHelpRequest(t, a, j) // M11 item 4: an assigned action for each delegated consultant (once per journey per day)
     const d = await runDecision(t, a, 'help_requested', { journey: j, ctx: { journeyClosed: j.status !== 'active' } })
     if (!d || d.outcome !== 'selected' || !d.rule) return { deliveries: [], decision: d?.outcome ?? 'none' }
     const keys = [d.action.templateKey, ...((d.action as { templateKeys?: string[] }).templateKeys ?? [])].filter((k): k is string => !!k)
@@ -151,6 +155,7 @@ export async function evidence(a: Actor, f: EvidenceFilters) {
     if (f.ruleId) { params.push(f.ruleId); where.push(`d.rule_id = $${params.length}`) }
     if (f.trigger) { params.push(f.trigger); where.push(`d.trigger = $${params.length}`) }
     if (f.outcome) { params.push(f.outcome); where.push(`d.outcome = $${params.length}`) }
+    // nosemgrep: portal-sql-string-interpolation -- every WHERE clause above is a constant with a $n placeholder; values are parameters
     const decisions = (await t.query(`SELECT d.correlation_id, d.trigger, d.rule_id, d.rule_version, d.outcome, d.reason, d.at, d.journey_id, j.stage AS journey_stage, j.objective_key, o.name AS org_name
       FROM portal.decision_logs d LEFT JOIN portal.journeys j ON j.id = d.journey_id LEFT JOIN portal.organizations o ON o.id = d.org_id
       WHERE ${where.join(' AND ')} ORDER BY d.at DESC, d.id DESC LIMIT 150`, params)).rows
@@ -167,5 +172,35 @@ export async function evidence(a: Actor, f: EvidenceFilters) {
     const totals = { decisions: rows.length, impressions: rows.reduce((s, r) => s + r.impressions, 0), clicks: rows.reduce((s, r) => s + r.clicks, 0), dismissals: rows.reduce((s, r) => s + r.dismissals, 0), completions: rows.reduce((s, r) => s + r.completions, 0), deliveries: deliveries.length }
     const ruleIds = (await t.query(`SELECT DISTINCT rule_id FROM portal.decision_logs WHERE rule_id IS NOT NULL AND at > now() - make_interval(days => $1) ORDER BY 1 LIMIT 200`, [days])).rows.map((r) => r.rule_id as string)
     return { rows, deliveries, totals, ruleIds }
+  })
+}
+
+// ---------------------------------------------------------------- engagement-to-outcome evidence (M11 item 3)
+import { chainReport, PROGRESSION_EVENTS, type ChainRow } from '../engine/evidence'
+export { chainReport, PROGRESSION_EVENTS }
+/**
+ * The chain per decision: event (trigger) → rule evaluation (decision log: rule, version, outcome) → engagement shown
+ * (impressions with its correlation id) → interaction (clicks, dismissals, completions, same correlation id) → journey
+ * progression (the journey's later progression events) → measured outcome (result versions recorded later) → verification
+ * (verified reviews recorded later). Joined on the existing decision correlation id and journey id; nothing new is stored.
+ * Read under the actor's RLS scope. An observed sequence, not a causal attribution.
+ */
+export async function evidenceChain(a: Actor, f: { days?: number } = {}) {
+  if (!has(a, 'consultant', 'approver', 'gainsight_ae', 'experience_admin')) throw new HttpError(403, 'Internal personas only.')
+  const days = Math.min(Math.max(f.days ?? 30, 1), 400)
+  return repo.tx(a, async (t) => {
+    const rows = (await t.query(`
+      SELECT d.correlation_id, d.trigger, d.rule_id, d.rule_version, d.outcome, d.at, d.journey_id, o.name AS org_name, j.objective_key,
+        (SELECT count(*)::int FROM portal.journey_events e WHERE e.event = 'engagement_impression' AND e.data->>'correlationId' = d.correlation_id::text) AS impressions,
+        (SELECT count(*)::int FROM portal.journey_events e WHERE e.event = 'engagement_clicked' AND e.data->>'correlationId' = d.correlation_id::text) AS clicks,
+        (SELECT count(*)::int FROM portal.journey_events e WHERE e.event = 'engagement_dismissed' AND e.data->>'correlationId' = d.correlation_id::text) AS dismissals,
+        (SELECT count(*)::int FROM portal.journey_events e WHERE e.event = 'engagement_completed' AND e.data->>'correlationId' = d.correlation_id::text) AS completions,
+        COALESCE((SELECT array_agg(DISTINCT e.event) FROM portal.journey_events e WHERE e.journey_id = d.journey_id AND e.event = ANY($2::text[]) AND e.at > d.at), ARRAY[]::text[]) AS progression,
+        (SELECT count(*)::int FROM portal.outcome_versions v WHERE v.journey_id = d.journey_id AND v.kind = 'result' AND v.created_at > d.at) AS measured,
+        (SELECT count(*)::int FROM portal.outcome_verifications r WHERE r.journey_id = d.journey_id AND r.decision = 'verified' AND r.at > d.at) AS verified
+      FROM portal.decision_logs d JOIN portal.journeys j ON j.id = d.journey_id LEFT JOIN portal.organizations o ON o.id = d.org_id
+      WHERE d.journey_id IS NOT NULL AND d.rule_id IS NOT NULL AND d.outcome IN ('selected','fallback') AND d.at > now() - make_interval(days => $1)
+      ORDER BY d.at DESC, d.id DESC LIMIT 300`, [days, [...PROGRESSION_EVENTS]])).rows as ChainRow[]
+    return { rows: rows.map((r) => ({ ...r, progression: PROGRESSION_EVENTS.filter((e) => r.progression.includes(e)) })), report: chainReport(rows), days }
   })
 }

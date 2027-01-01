@@ -74,7 +74,8 @@ export function progress(set: QuestionSet, answers: Answers): Progress {
   return { answered, total: vis.length, requiredMissing, complete: requiredMissing.length === 0, firstOpen: vis.find((q) => !isAnswered(answers[q.qid]))?.qid ?? null }
 }
 
-const display = (q: Question, a: Answer): string => {
+/** How an answer reads back to people (summary, conversation transcript). */
+export const displayAnswer = (q: Question, a: Answer): string => {
   if (a.state === 'unknown') return 'Not known yet'
   if (a.state === 'not_applicable') return 'Not applicable'
   const label = (v: string) => q.options?.find((o) => o.value === v)?.label ?? v
@@ -99,12 +100,12 @@ export function summarize(set: QuestionSet, answers: Answers): DiscoverySummary 
   for (const q of visibleQuestions(set, answers)) {
     const a = answers[q.qid]
     if (!a) { missing.push({ qid: q.qid, question: q.prompt, required: q.required }); continue }
-    groups[q.summaryGroup].push({ qid: q.qid, question: q.prompt, answer: display(q, a), state: a.state })
+    groups[q.summaryGroup].push({ qid: q.qid, question: q.prompt, answer: displayAnswer(q, a), state: a.state })
     if (a.state === 'unknown') {
       missing.push({ qid: q.qid, question: q.prompt, required: q.required })
       if (q.assumptionIfUnknown) assumptions.push(q.assumptionIfUnknown)
     }
-    if (a.state === 'answered' && q.qid.endsWith('_readiness') && (a.value === 'not_started' || a.value === 'partial')) readinessGaps.push(`${q.prompt} ${display(q, a)}`)
+    if (a.state === 'answered' && q.qid.endsWith('_readiness') && (a.value === 'not_started' || a.value === 'partial')) readinessGaps.push(`${q.prompt} ${displayAnswer(q, a)}`)
   }
   return { groups, missing, assumptions, readinessGaps }
 }

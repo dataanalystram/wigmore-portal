@@ -13,7 +13,14 @@ function cspFor(nonce: string, dev = process.env.NODE_ENV === 'development') {
   return [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${dev ? " 'unsafe-eval'" : ''}`,
-    "style-src 'self' 'unsafe-inline'", // React style attributes; styles cannot run code
+    // Security pass (docs/SECURITY-REVIEW.md F7): <style> elements and stylesheets need 'self' or this response's nonce, so an
+    // injected <style> (CSS attribute-selector exfiltration) is refused. Inline style ATTRIBUTES stay allowed by
+    // style-src-attr: ~100 React style={{…}} props, some computed per render, so hashes cannot list them; an attribute
+    // carries no selectors and cannot run code. style-src keeps 'unsafe-inline' only as the fallback for browsers without
+    // CSP Level 3 (-elem/-attr), which ignore the two directives below; CSP3 browsers use them instead.
+    "style-src 'self' 'unsafe-inline'",
+    `style-src-elem 'self' 'nonce-${nonce}'`,
+    "style-src-attr 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "font-src 'self' data:",
     "connect-src 'self'",

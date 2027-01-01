@@ -117,13 +117,16 @@ process.env.KEYCLOAK_PORTAL_CLIENT_ID = 'wigmore-portal'
 const { privateKey, publicKey } = await generateKeyPair('RS256')
 const jwk = { ...(await exportJWK(publicKey)), kid: 'k1', alg: 'RS256' }
 __setJwks(createLocalJWKSet({ keys: [jwk] }))
-const sign = (claims: Record<string, unknown>, o: { iss?: string; aud?: string; exp?: string } = {}) => {
-  const j = new SignJWT(claims).setProtectedHeader({ alg: 'RS256', kid: 'k1' }).setIssuer(o.iss ?? process.env.KEYCLOAK_ISSUER!).setSubject('user-1').setIssuedAt().setExpirationTime(o.exp ?? '5m')
+const sign = (claims: Record<string, unknown>, o: { iss?: string; aud?: string | string[]; exp?: string } = {}) => {
+  const j = new SignJWT(claims).setProtectedHeader({ alg: 'RS256', kid: 'k1' }).setIssuer(o.iss ?? process.env.KEYCLOAK_ISSUER!).setSubject(typeof claims.sub === 'string' ? claims.sub : 'user-1').setIssuedAt().setExpirationTime(o.exp ?? '5m')
   return (o.aud ? j.setAudience(o.aud) : j).sign(privateKey)
 }
-const tokens = async (o: { roles?: string[]; aud?: string; iss?: string; nonce?: string; azp?: string; exp?: string } = {}) => ({
-  id_token: await sign({ nonce: o.nonce ?? 'n1' }, { aud: o.aud ?? 'wigmore-portal', iss: o.iss, exp: o.exp }),
-  access_token: await sign({ azp: o.azp ?? 'wigmore-portal', realm_access: { roles: o.roles ?? ['portal-customer', 'offline_access', 'portal-superuser'] } }, { iss: o.iss, exp: o.exp }),
+type TokOpts = { roles?: string[]; aud?: string | string[]; iss?: string; nonce?: string; azp?: string; exp?: string; atAud?: string | string[] | null; typ?: string | null; idAzp?: string; atSub?: string }
+const tokens = async (o: TokOpts = {}) => ({
+  id_token: await sign({ nonce: o.nonce ?? 'n1', typ: 'ID', ...(o.idAzp ? { azp: o.idAzp } : {}) }, { aud: o.aud ?? 'wigmore-portal', iss: o.iss, exp: o.exp }),
+  access_token: await sign({ azp: o.azp ?? 'wigmore-portal', ...(o.typ === null ? {} : { typ: o.typ ?? 'Bearer' }), ...(o.atSub ? { sub: o.atSub } : {}),
+    realm_access: { roles: o.roles ?? ['portal-customer', 'offline_access', 'portal-superuser'] } },
+    { iss: o.iss, exp: o.exp, aud: o.atAud === null ? undefined : (o.atAud ?? ['wigmore-portal', 'account']) }),
 })
 const keycloakAdapter: IdentityProvider = { identity: (t, nonce) => identityFromTokens(t, nonce) }
 /** Fake IdP: what a test double for the real realm returns, with the same failure semantics (throws = not signed in). */
@@ -131,6 +134,9 @@ const fakeKeycloak: IdentityProvider = { identity: async (t, nonce) => {
   const [, body] = t.access_token.split('.'); const at = JSON.parse(Buffer.from(body, 'base64url').toString())
   const [, ib] = t.id_token.split('.'); const id = JSON.parse(Buffer.from(ib, 'base64url').toString())
   if (id.aud !== 'wigmore-portal' || id.iss !== process.env.KEYCLOAK_ISSUER || (nonce !== undefined && id.nonce !== nonce) || id.exp * 1000 < Date.now()) throw new Error('rejected')
+  const atAud = Array.isArray(at.aud) ? at.aud : [at.aud]
+  if (!atAud.includes('wigmore-portal') || at.azp !== 'wigmore-portal' || at.typ !== 'Bearer' || at.sub !== id.sub || at.iss !== id.iss) throw new Error('rejected')
+  if (id.azp !== undefined && id.azp !== 'wigmore-portal') throw new Error('rejected')
   return { sub: id.sub, roles: (at.realm_access?.roles ?? []).filter((r: string) => r.startsWith('portal-')).map((r: string) => r.slice(7)).filter((r: string) => ['customer', 'prospect', 'gainsight_ae', 'consultant', 'partner', 'approver', 'experience_admin'].includes(r)) }
 } }
 const identityContract = (name: string, idp: IdentityProvider) => {
@@ -146,6 +152,19 @@ const identityContract = (name: string, idp: IdentityProvider) => {
   test(`identity contract [${name}]: an identity never carries organisation access`, async () => {
     const r = await idp.identity(await tokens(), 'n1') as Record<string, unknown>
     assert.deepEqual(Object.keys(r).sort(), ['roles', 'sub'])
+  })
+  test(`identity contract [${name}]: access token without the portal audience, for another client (azp), not typ Bearer, or for another subject is refused`, async () => {
+    await assert.rejects(idp.identity(await tokens({ atAud: null }), 'n1'), Error, 'no aud')
+    await assert.rejects(idp.identity(await tokens({ atAud: 'account' }), 'n1'), Error, 'aud account only')
+    await assert.rejects(idp.identity(await tokens({ atAud: ['other-client', 'account'] }), 'n1'), Error, 'aud other client')
+    await assert.rejects(idp.identity(await tokens({ azp: 'other' }), 'n1'), Error, 'azp other')
+    await assert.rejects(idp.identity(await tokens({ typ: 'ID' }), 'n1'), Error, 'typ ID')
+    await assert.rejects(idp.identity(await tokens({ typ: null }), 'n1'), Error, 'no typ')
+    await assert.rejects(idp.identity(await tokens({ atSub: 'user-2' }), 'n1'), Error, 'other subject')
+    await assert.rejects(idp.identity(await tokens({ idAzp: 'other' }), 'n1'), Error, 'id token azp other')
+  })
+  test(`identity contract [${name}]: an access token whose aud lists the portal among others is accepted`, async () => {
+    assert.deepEqual(await idp.identity(await tokens({ atAud: ['account', 'wigmore-portal'] }), 'n1'), { sub: 'user-1', roles: ['customer'] })
   })
 }
 identityContract('Keycloak adapter (local JWKS)', keycloakAdapter)

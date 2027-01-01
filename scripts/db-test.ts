@@ -6,7 +6,8 @@
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
 import pg from 'pg'
-import { resolvePrincipal, withActor } from '../src/db/withActor'
+import { appPool } from '../src/db/pool'
+import { openSession, resolvePrincipal, withActor } from '../src/db/withActor'
 import * as repo from '../src/portal/repo'
 import * as svc from '../src/portal/services'
 import { HttpError } from '../src/portal/services'
@@ -20,11 +21,15 @@ const app = new pg.Pool({ connectionString: process.env.PORTAL_DATABASE_URI })
 const actors: Record<string, Actor> = {}
 const ids: Record<string, string> = {}
 async function actor(key: string): Promise<Actor> {
-  const p = await resolvePrincipal(`dev:${key}`, app)
+  const sid = await openSession(`dev:${key}`, 3600, app) // M12: a principal resolves only through a live session
+  const p = await resolvePrincipal(`dev:${key}`, sid, app)
   assert.ok(p, `persona ${key} seeded`)
   return { principalId: p.principal_id, subject: `dev:${key}`, name: p.display_name, kind: p.kind, roles: p.roles as never, orgIds: p.org_ids, journeyIds: p.journey_ids, preferences: p.preferences }
 }
 const j = async (org: string, objective: string) => (await owner.query(`SELECT j.id FROM portal.journeys j JOIN portal.organizations o ON o.id = j.org_id WHERE o.name = $1 AND j.objective_key = $2 ORDER BY j.started_at LIMIT 1`, [org, objective])).rows[0].id as string
+/** A fictional journey (copy of the seeded Tailspin retention journey's settings) for fixtures that need a journey of their own. */
+const fixtureJourney = async (org: string) => (await owner.query(`INSERT INTO portal.journeys (org_id, objective_key, objective_text, question_set_key, question_set_version, stage, created_by)
+  SELECT org_id, objective_key, 'DB test fixture (fictional)', question_set_key, question_set_version, 'approve', created_by FROM portal.journeys WHERE id = $1 AND org_id = $2 RETURNING id`, [ids.theo, org])).rows[0].id as string
 const status = async (p: Promise<unknown>) => { try { await p; return 200 } catch (e) { if (e instanceof HttpError) return e.status; throw e } }
 
 before(async () => {
@@ -37,7 +42,9 @@ before(async () => {
   ids.contosoProp = (await owner.query('SELECT id FROM portal.proposals WHERE journey_id = $1', [ids.contosoMig])).rows[0].id
   ids.theoProp = (await owner.query('SELECT id FROM portal.proposals WHERE journey_id = $1', [ids.theo])).rows[0].id
 })
-after(async () => { await owner.end(); await app.end(); process.exit(0) })
+// No process.exit() here: exiting in after() cut off the report of each file's LAST test (CI showed 25/26, 7/8, 9/10).
+// Closing the pools lets the process end on its own; an unref'd timer only ends a stuck process, keeping the runner's exit code.
+after(async () => { await owner.end(); await app.end(); await appPool().end().catch(() => {}); setTimeout(() => process.exit(process.exitCode ?? 0), 5000).unref() })
 
 // ---------------- RLS as the non-privileged role
 test('rls: portal_app is not superuser and cannot bypass RLS', async () => {
@@ -67,10 +74,14 @@ test('rls: append-only tables cannot be updated or deleted by the app role', asy
   await assert.rejects(withActor(ctx, (t) => t.query('DELETE FROM portal.decision_logs'), app), /permission denied/)
   await assert.rejects(withActor(ctx, (t) => t.query('DELETE FROM portal.approvals'), app), /permission denied/)
 })
-test('rls: the identity resolver returns one principal only, never others', async () => {
-  const r = await app.query('SELECT * FROM portal.resolve_principal($1)', ['dev:sam'])
+test('rls: the identity resolver returns one principal only, never others, and only through that principal\'s live session', async () => {
+  const sid = (await app.query('SELECT portal.open_session($1, 600) AS id', ['dev:sam'])).rows[0].id
+  const r = await app.query('SELECT * FROM portal.resolve_principal($1, $2)', ['dev:sam', sid])
   assert.equal(r.rowCount, 1)
-  assert.equal((await app.query('SELECT * FROM portal.resolve_principal($1)', ['dev:%'])).rowCount, 0)
+  assert.equal((await app.query('SELECT * FROM portal.resolve_principal($1, $2)', ['dev:%', sid])).rowCount, 0)
+  assert.equal((await app.query('SELECT * FROM portal.resolve_principal($1, $2)', ['dev:mara', sid])).rowCount, 0, "Sam's session does not resolve Mara")
+  // M12: the subject-only resolver of 001 is gone (db/portal/008).
+  await assert.rejects(app.query('SELECT * FROM portal.resolve_principal($1)', ['dev:sam']), (e: { code?: string }) => e.code === '42883')
 })
 
 // ---------------- resource permissions and IDOR
@@ -159,15 +170,20 @@ test('approval: database triggers refuse self-approval and status forgery even w
   const v = (await owner.query('SELECT fingerprint FROM portal.proposal_versions WHERE proposal_id = $1', [ids.theoProp])).rows[0]
   const tail = (await owner.query(`SELECT id FROM portal.organizations WHERE name = 'Tailspin Software'`)).rows[0].id
   await assert.rejects(withActor(ctx, (t) => t.query(`INSERT INTO portal.approvals (proposal_id, version, org_id, decision, approver, fingerprint) VALUES ($1,1,$2,'approved',$3,$4)`, [ids.theoProp, tail, actors.theo.principalId, v.fingerprint]), app), /own version|not assigned|acting principal/)
-  const draftId = (await owner.query(`INSERT INTO portal.proposals (journey_id, org_id, status, created_by) VALUES ($1,$2,'draft',$3) RETURNING id`, [ids.theo, tail, actors.theo.principalId])).rows[0].id
+  // M12 (F14, proposals_one_live): the seeded journey already has its live proposal, so the forged draft gets a fixture journey of its own.
+  const fj = await fixtureJourney(tail)
+  const draftId = (await owner.query(`INSERT INTO portal.proposals (journey_id, org_id, status, created_by) VALUES ($1,$2,'draft',$3) RETURNING id`, [fj, tail, actors.theo.principalId])).rows[0].id
   await assert.rejects(withActor(ctx, (t) => t.query(`UPDATE portal.proposals SET status = 'approved', approved_version = 1 WHERE id = $1`, [draftId]), app), /authorised approval/)
-  await owner.query('DELETE FROM portal.proposals WHERE id = $1', [draftId])
+  await owner.query('DELETE FROM portal.journeys WHERE id = $1', [fj]) // cascades to the proposal
 })
 
 test('review outcomes: decline needs a comment and a review row; declined and withdrawn proposals are terminal (migration 004)', async () => {
   const tail = (await owner.query(`SELECT id FROM portal.organizations WHERE name = 'Tailspin Software'`)).rows[0].id
+  const fixtures: string[] = []
   const mk = async () => {
-    const id = (await owner.query(`INSERT INTO portal.proposals (journey_id, org_id, status, created_by) VALUES ($1,$2,'in_review',$3) RETURNING id`, [ids.theo, tail, actors.theo.principalId])).rows[0].id
+    // M12 (F14, proposals_one_live): one live proposal per journey, so each fixture proposal gets a fixture journey.
+    const fj = await fixtureJourney(tail); fixtures.push(fj)
+    const id = (await owner.query(`INSERT INTO portal.proposals (journey_id, org_id, status, created_by) VALUES ($1,$2,'in_review',$3) RETURNING id`, [fj, tail, actors.theo.principalId])).rows[0].id
     const body = { objective: 'DB test (fictional)', n: id }
     await owner.query('INSERT INTO portal.proposal_versions (proposal_id, version, org_id, body, fingerprint, created_by) VALUES ($1,1,$2,$3,$4,$5)', [id, tail, body, fingerprint(body), actors.theo.principalId])
     return { id, fp: fingerprint(body) }
@@ -186,7 +202,8 @@ test('review outcomes: decline needs a comment and a review row; declined and wi
   assert.equal((await svc.proposalAction(actors.theo, b.id, { action: 'withdraw' })).status, 'withdrawn')
   await assert.rejects(owner.query(`UPDATE portal.proposals SET status = 'in_review' WHERE id = $1`, [b.id]), /cannot change any more/)
   await owner.query('DELETE FROM portal.proposals WHERE id = ANY($1::uuid[])', [[a.id, b.id]])
-  await owner.query(`UPDATE portal.journeys SET stage = 'deliver' WHERE id = $1`, [ids.theo]) // reject/withdraw moved the seeded journey back; restore it
+  await owner.query('DELETE FROM portal.journeys WHERE id = ANY($1::uuid[])', [fixtures])
+  await owner.query(`UPDATE portal.journeys SET stage = 'deliver' WHERE id = $1`, [ids.theo]) // as before M12: the seeded journey ends in deliver
 })
 
 // ---------------- rule versioning, engagements, idempotency
@@ -227,4 +244,14 @@ test('workflow: a repeated execution with the same idempotency key does nothing 
 test('pilot metrics: computed from timestamps only (no assumed baselines)', async () => {
   const m = await withActor({ principalId: actors.cora.principalId, orgIds: actors.cora.orgIds, journeyIds: [] }, (t) => repo.pilotMetrics(t), app)
   assert.ok(m.journeys >= 2); assert.ok('avg_discovery_minutes' in m)
+})
+
+test('pool: the portal_app pool bounds statements and idle transactions (15 s); a runaway query is cancelled', async () => {
+  const c = await appPool().connect()
+  try {
+    const st = (await c.query('SHOW statement_timeout')).rows[0].statement_timeout
+    const it = (await c.query('SHOW idle_in_transaction_session_timeout')).rows[0].idle_in_transaction_session_timeout
+    assert.equal(st, '15s'); assert.equal(it, '15s')
+    await assert.rejects(c.query('SELECT pg_sleep(16)'), /statement timeout/i)
+  } finally { c.release() }
 })

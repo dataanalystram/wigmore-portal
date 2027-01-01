@@ -7,14 +7,16 @@ import { getActor } from '@/auth/actor'
 import { ActionButton, ScrollTabs } from '@/components/client'
 import { OutcomeForm, ProposalEditor, ReviewForm } from '@/components/ProposalEditor'
 import { Shell } from '@/components/Shell'
-import { ago, Empty, fmtDate, OutcomeMeter, stageLabel, STAGES, Status, ownerLabel, withUnit } from '@/components/ui'
-import { outcomeProgress, outcomeScale } from '@/engine/outcomes'
+import { ago, Empty, fmtDate, OutcomeMeter, Status, ownerLabel, withUnit } from '@/components/ui'
+import { outcomeProgress, outcomeReadings, outcomeScale } from '@/engine/outcomes'
+import { OutcomeVerification } from '@/components/OutcomeVerification'
 import { loadJourney } from '@/portal/services'
 import { canAuthorProposal, canContribute, has } from '@/portal/types'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Journey' }
 const TABS = [['summary', 'Summary'], ['recommendation', 'Recommendation'], ['roadmap', 'Roadmap'], ['proposal', 'Proposal'], ['delivery', 'Delivery'], ['activity', 'Decisions and history']] as const
+const ACHIEVED: Record<string, string> = { not_measured: 'not measured', not_achieved: 'not at target yet', achieved: 'target achieved', exceeded: 'target exceeded' }
 const GROUPS: [string, string][] = [['objective', 'Objective'], ['requirements', 'Requirements'], ['systems', 'Existing systems'], ['constraints', 'Constraints'], ['success', 'Success criteria'], ['timeline', 'Timeline'], ['context', 'Context']]
 
 export default async function JourneyPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string }> }) {
@@ -29,7 +31,6 @@ export default async function JourneyPage({ params, searchParams }: { params: Pr
   const prop = d.proposal
   const v = prop?.versions?.[0]
   const author = canAuthorProposal(actor) && actor.orgIds.includes(j.org_id)
-  const stageIdx = STAGES.indexOf(j.stage as (typeof STAGES)[number])
   const canDraft = author && !!d.roadmap && (!prop || ['rejected', 'withdrawn'].includes(prop.status))
   const canAskHelp = has(actor, 'customer', 'prospect') && actor.orgIds.includes(j.org_id) && j.status === 'active'
   const lastReview = prop?.approvals?.[0] as { decision: string; comment: string | null; approver_name: string | null; version: number } | undefined
@@ -41,9 +42,11 @@ export default async function JourneyPage({ params, searchParams }: { params: Pr
           <h1 data-testid="journey-title" className={(j.objective_text ?? '').length > 60 ? 'title-long' : undefined}>{j.objective_text ?? d.objective?.title}</h1>
           <p className="small muted">{d.objective?.title} · started {fmtDate(j.started_at)} · question set {j.question_set_key} v{j.question_set_version}</p>
           {/* The journey's stage is shown once, here; tabs show the status of their own object (proposal, milestone). */}
-          <ol className="stages" aria-label="Journey stages" data-stage={j.stage}>
-            {STAGES.map((s, i) => <li key={s} data-state={i < stageIdx ? 'done' : i === stageIdx ? 'current' : 'next'} aria-current={s === j.stage ? 'step' : undefined} data-testid={s === j.stage ? 'journey-stage' : undefined}>{stageLabel(s)}{s === j.stage && <span className="sr-only"> (current stage)</span>}</li>)}
+          {/* M12: labels and explanations come from the objective's journey template (Payload journey-templates). */}
+          <ol className="stages" aria-label="Journey stages" data-stage={j.stage} data-template={d.template.key} data-testid="journey-stages">
+            {d.stages.map((s) => <li key={s.stage} data-state={s.state} data-stage-key={s.stage} aria-current={s.state === 'current' ? 'step' : undefined} data-testid={s.state === 'current' ? 'journey-stage' : undefined}>{s.label}{s.state === 'current' && <span className="sr-only"> (current stage)</span>}</li>)}
           </ol>
+          {(() => { const cur = d.stages.find((s) => s.state === 'current'); return cur?.summary ? <p className="xs dim stage-summary" data-testid="journey-stage-summary">{cur.summary}{cur.owner ? <> · {cur.owner === 'joint' ? 'You and Wigmore work on this together.' : cur.owner === 'customer' ? 'Your team leads this stage.' : 'Wigmore leads this stage.'}</> : null}</p> : null })()}
         </header>
         {(d.notices.length > 0 || d.engagements.length > 0 || canAskHelp) && <div className="stack-sm journey-engage">
           {d.notices.map((n) => <Notice key={n.id} id={n.id} subject={n.subject} body={n.body} ruleId={n.rule_id} />)}
@@ -135,8 +138,8 @@ export default async function JourneyPage({ params, searchParams }: { params: Pr
               </section>
               {author && ['draft', 'changes_requested'].includes(prop.status) && <section className="panel panel-pad"><ProposalEditor proposalId={prop.id} assumptions={v.body.assumptions} /></section>}
               <section className="panel"><div className="panel-head"><h3>History</h3></div><ul className="list">
-                {prop.approvals.map((a: { id: number; decision: string; version: number; approver_name: string; at: string; comment: string | null }) => <li key={`a${a.id}`}><div className="row-between"><span className="small">{a.approver_name ?? 'Approver'} · {a.decision === 'approved' ? 'approved' : a.decision === 'rejected' ? 'declined' : 'requested changes'} v{a.version}</span><span className="xs dim mono">{ago(a.at)}</span></div>{a.comment && <p className="xs muted">{a.comment}</p>}</li>)}
-                {prop.versions.map((x: { version: number; author: string; created_at: string; approved: boolean }) => <li key={`v${x.version}`} className="row-between"><span className="small">v{x.version} by {x.author ?? '—'}{x.approved ? ' · approved' : ''}</span><span className="xs dim mono">{ago(x.created_at)}</span></li>)}
+                {prop.approvals.map((a: { id: number; decision: string; version: number; approver_name: string; at: string; comment: string | null }) => <li key={`a${a.id}`}><div className="row-between history-row"><span className="small">{a.approver_name ?? 'Approver'} · {a.decision === 'approved' ? 'approved' : a.decision === 'rejected' ? 'declined' : 'requested changes'} v{a.version}</span><span className="xs dim mono">{ago(a.at)}</span></div>{a.comment && <p className="xs muted">{a.comment}</p>}</li>)}
+                {prop.versions.map((x: { version: number; author: string; created_at: string; approved: boolean }) => <li key={`v${x.version}`} className="row-between history-row"><span className="small">v{x.version} by {x.author ?? '—'}{x.approved ? ' · approved' : ''}</span><span className="xs dim mono">{ago(x.created_at)}</span></li>)}
               </ul></section>
             </aside>
             {prop.status === 'in_review' && has(actor, 'approver') && <section style={{ gridColumn: '1 / -1' }}><ReviewForm proposalId={prop.id} fingerprint={v.fingerprint} /></section>}
@@ -156,8 +159,22 @@ export default async function JourneyPage({ params, searchParams }: { params: Pr
                   <div className="row-between"><h3>{o.metric}</h3><span className="row">{o.is_demo && <span className="fictional">Demo data · not a customer result</span>}<Status s={sc.exceeded ? 'exceeded' : pr.status} testId={`outcome-status-${o.id}`} /></span></div>
                   <OutcomeMeter testId={`outcome-meter-${o.id}`} scale={sc} baseline={withUnit(+o.baseline, o.unit)} target={withUnit(+o.target, o.unit)} actual={o.actual === null ? null : withUnit(+o.actual, o.unit)} />
                   <p className="xs dim">Measurement period {fmtDate(o.period_start)} → {fmtDate(o.period_end)}</p>
-                  {(o.evidence ?? []).length > 0 && <ul className="ticks">{o.evidence.map((e: { label: string; recordedAt: string }) => <li key={e.label + e.recordedAt}>{e.label} · {fmtDate(e.recordedAt)}</li>)}</ul>}
-                  {(has(actor, 'consultant') || (has(actor, 'customer') && actor.orgIds.includes(j.org_id))) && <OutcomeForm outcomeId={o.id} />}
+                  {(() => { const rd = outcomeReadings({ target: +o.target, direction: o.direction, verified_version: o.verified_version }, o.history); const lastReturn = o.status === 'returned' ? o.history[0]?.reviews.filter((r: { decision: string }) => r.decision === 'returned').at(-1) : null; return (<>
+                    <div className="outcome-readings" data-testid={`outcome-readings-${o.id}`} data-state={o.status} data-direction={o.direction}>
+                      <div><span className="eyebrow">Verification</span><Status s={`ov_${o.status}`} testId={`outcome-verification-status-${o.id}`} /><span className="xs dim">{o.direction === 'decrease' ? 'Lower is better' : 'Higher is better'}</span></div>
+                      <div data-testid={`outcome-self-reported-${o.id}`} data-achievement={rd.selfReported?.achievement ?? 'not_measured'}><span className="eyebrow">Self-reported</span>{rd.selfReported ? <span className="num">{withUnit(rd.selfReported.actual, o.unit)} <span className="xs dim">v{rd.selfReported.version} · {ACHIEVED[rd.selfReported.achievement]}</span></span> : <span className="xs dim">No result yet</span>}</div>
+                      <div data-testid={`outcome-verified-${o.id}`} data-achievement={rd.verified?.achievement ?? 'none'}><span className="eyebrow">Verified</span>{rd.verified ? <span className="num">{withUnit(rd.verified.actual, o.unit)} <span className="xs dim">v{rd.verified.version} · {ACHIEVED[rd.verified.achievement]}{rd.verified.current ? '' : ' · a newer result is not verified yet'}</span></span> : <span className="xs dim">Not verified yet</span>}</div>
+                    </div>
+                    {lastReturn && <div className="callout" data-testid={`outcome-returned-${o.id}`}><h4>Returned by {lastReturn.by ?? 'the reviewer'}</h4><p>{lastReturn.reason}</p><p className="xs dim" style={{ marginTop: 6 }}>Record a revised result; this version stays in the history.</p></div>}
+                    {o.history.length > 0 && <details className="why-details" data-testid={`outcome-history-${o.id}`}><summary className="xs">History ({o.history.length} {o.history.length === 1 ? 'version' : 'versions'})</summary><ol className="list outcome-history">
+                      {o.history.map((h: { version: number; actual: number; source: string; by: string | null; at: string; evidence: { source: string; by: string | null; at: string }[]; reviews: { decision: string; by: string | null; reason: string | null; at: string }[] }) => <li key={h.version} data-testid={`outcome-v${h.version}-${o.id}`}>
+                        <p className="small"><strong>v{h.version}</strong> · {withUnit(h.actual, o.unit)} · {h.source} · {h.by ?? '—'} · {fmtDate(h.at)}</p>
+                        {h.evidence.map((e, i) => <p key={`e${i}`} className="xs muted">Evidence: {e.source} · {e.by ?? '—'} · {fmtDate(e.at)}</p>)}
+                        {h.reviews.map((r, i) => <p key={`r${i}`} className="xs" data-decision={r.decision}>{r.decision === 'verified' ? 'Verified' : 'Returned'} by {r.by ?? '—'} · {fmtDate(r.at)}{r.reason ? ` · “${r.reason}”` : ''}</p>)}
+                      </li>)}</ol></details>}
+                    <OutcomeVerification outcomeId={o.id} version={o.current_version} status={o.status} contributor={o.caps.contributor} canReview={o.caps.reviewer} selfAuthored={o.caps.authored} />
+                  </>) })()}
+                  {o.caps.contributor && <OutcomeForm outcomeId={o.id} />}
                 </li>) })}</ul></section>
           </div>))}
 

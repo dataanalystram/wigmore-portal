@@ -1,0 +1,51 @@
+# Project-specific Semgrep rules (security pass, docs/SECURITY-REVIEW.md). Run in CI job static-analysis with the
+# registry packs. Each rule encodes an invariant from docs/SECURITY.md; a hit fails the job.
+rules:
+  - id: portal-route-post-without-guard
+    message: A POST route handler must go through handler() (Origin, content type, size cap, schema, rate limit) or call sameOrigin() itself.
+    severity: ERROR
+    languages: [typescript]
+    paths: { include: ['**/src/app/**/route.ts'], exclude: ['**/src/app/(payload)/**'] }
+    patterns:
+      - pattern-either:
+          - pattern: export async function POST(...) { ... }
+          - pattern: export const POST = $X
+      - pattern-not-inside: export const POST = handler(...)
+      - pattern-not-inside: |
+          export async function POST(...) {
+            ...
+            if (!sameOrigin(...)) return $R
+            ...
+          }
+      - pattern-not-inside: |
+          export async function POST(...) {
+            ...
+            if (!o || o !== origin()) return $R
+            ...
+          }
+  - id: portal-sql-string-interpolation
+    message: SQL text built with interpolation. Use $n parameters; only the J_SELECT_P constant may be interpolated.
+    severity: ERROR
+    languages: [typescript]
+    paths: { include: ['**/src/**'] }
+    patterns:
+      - pattern: $T.query(`...${$E}...`, ...)
+      - metavariable-regex: { metavariable: $E, regex: '^(?!J_SELECT_P$)' }
+  - id: portal-no-dangerously-set-inner-html
+    message: dangerouslySetInnerHTML is not used in the portal; render text.
+    severity: ERROR
+    languages: [typescript]
+    paths: { include: ['**/src/**'] }
+    pattern-regex: dangerouslySetInnerHTML
+  - id: portal-override-access-outside-seed
+    message: Payload overrideAccess:true bypasses collection access control; allowed only in the seed and the documented runtime reader.
+    severity: ERROR
+    languages: [typescript]
+    paths: { include: ['**/src/**'], exclude: ['**/src/seed/**', '**/src/portal/config.ts', '**/src/portal/rulesAdmin.ts'] }
+    pattern-regex: 'overrideAccess:\s*true'
+  - id: portal-no-console-log
+    message: Server logs go through console.error with scrubText (no PII); console.log is not used in src/.
+    severity: ERROR
+    languages: [typescript]
+    paths: { include: ['**/src/**'], exclude: ['**/src/seed/**'] }
+    pattern-regex: 'console\.log\('

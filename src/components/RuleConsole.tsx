@@ -3,6 +3,10 @@
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
 import { postJSON, toast } from './client'
+import { PLACEMENTS, TRIGGERS } from '../engine/decision'
+
+const TRIGGER_OPTIONS: readonly string[] = TRIGGERS
+const PLACEMENT_OPTIONS: readonly string[] = PLACEMENTS
 
 type R = { ruleId: string; name: string; version: number; status: string; trigger: string; priority: number; action: { type: string; label?: string }; channel: string }
 type Row = { id: number; draft: R; published: R | null; hasUnpublished: boolean }
@@ -24,8 +28,18 @@ export function RuleConsole({ rows }: { rows: Row[] }) {
   const [drafts, setDrafts] = useState(true)
   const [result, setResult] = useState<any>(null)
   const [busy, setBusy] = useState<string | null>(null)
+  // Custom synthetic context (M11 item 5): an administrator simulates a rule for a new objective without a code change.
+  const [custom, setCustom] = useState({ trigger: 'portal_visit', placement: 'banner', ctx: '{\n  "roles": ["customer"],\n  "view": "overview",\n  "objectiveKeys": []\n}' })
+  const [customError, setCustomError] = useState<string | null>(null)
   async function run() {
-    const p = PRESETS[preset]
+    let p = PRESETS[preset]
+    if (preset === 'custom') {
+      let ctx: unknown
+      try { ctx = JSON.parse(custom.ctx) } catch { ctx = null }
+      if (!ctx || typeof ctx !== 'object' || Array.isArray(ctx)) { setCustomError('Context must be a JSON object, e.g. {"roles":["customer"]}'); return }
+      setCustomError(null)
+      p = { label: 'Custom', detail: '', trigger: custom.trigger, placement: custom.placement || undefined, ctx: ctx as Record<string, unknown>, answers: {} }
+    }
     setBusy('sim'); const r = await postJSON('/portal-api/rules/simulate', { trigger: p.trigger, ctx: p.ctx, answers: p.answers, includeDrafts: drafts, ...(p.placement ? { placement: p.placement } : {}), ...(p.exposure ? { exposure: p.exposure } : {}) }); setBusy(null)
     if (!r.ok) { toast(r.data.error ?? 'Simulation failed', 'err'); return }
     setResult(r.data)
@@ -57,8 +71,17 @@ export function RuleConsole({ rows }: { rows: Row[] }) {
       <aside className="stack">
         <section className="panel panel-pad stack-sm" data-testid="simulator"><p className="eyebrow">Simulate · synthetic context only</p>
           <label htmlFor="preset" className="small muted">Scenario</label>
-          <select id="preset" className="select" value={preset} onChange={(e) => setPreset(e.target.value)} data-testid="sim-preset" aria-describedby="preset-detail">{Object.entries(PRESETS).map(([k, p]) => <option key={k} value={k}>{p.label}</option>)}</select>
-          <p id="preset-detail" className="xs dim mono" data-testid="sim-preset-detail">{PRESETS[preset].detail}</p>
+          <select id="preset" className="select" value={preset} onChange={(e) => setPreset(e.target.value)} data-testid="sim-preset" aria-describedby="preset-detail">{Object.entries(PRESETS).map(([k, p]) => <option key={k} value={k}>{p.label}</option>)}<option value="custom">Custom synthetic context…</option></select>
+          <p id="preset-detail" className="xs dim mono" data-testid="sim-preset-detail">{preset === 'custom' ? 'Your own synthetic context: never customer data' : PRESETS[preset].detail}</p>
+          {preset === 'custom' && <div className="stack-sm" data-testid="sim-custom">
+            <label htmlFor="sim-trigger" className="small muted">Trigger</label>
+            <select id="sim-trigger" className="select" value={custom.trigger} onChange={(e) => setCustom({ ...custom, trigger: e.target.value })} data-testid="sim-custom-trigger">{TRIGGER_OPTIONS.map((t) => <option key={t} value={t}>{t}</option>)}</select>
+            <label htmlFor="sim-placement" className="small muted">Placement</label>
+            <select id="sim-placement" className="select" value={custom.placement} onChange={(e) => setCustom({ ...custom, placement: e.target.value })} data-testid="sim-custom-placement"><option value="">Any</option>{PLACEMENT_OPTIONS.map((t) => <option key={t} value={t}>{t}</option>)}</select>
+            <label htmlFor="sim-ctx" className="small muted">Context (JSON)</label>
+            <textarea id="sim-ctx" className="input mono xs" rows={6} value={custom.ctx} onChange={(e) => setCustom({ ...custom, ctx: e.target.value })} data-testid="sim-custom-ctx" aria-invalid={!!customError} aria-describedby={customError ? 'sim-ctx-error' : undefined} />
+            {customError && <p id="sim-ctx-error" className="xs" data-tone="error" role="alert" data-testid="sim-custom-error">{customError}</p>}
+          </div>}
           <label className="row small"><input type="checkbox" checked={drafts} onChange={(e) => setDrafts(e.target.checked)} data-testid="sim-drafts" /> Include unpublished drafts</label>
           <button className="btn btn-primary btn-sm" onClick={run} data-loading={busy === 'sim'} data-testid="sim-run">Run simulation</button>
         </section>

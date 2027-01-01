@@ -341,7 +341,7 @@ Source codes: **P§n** master build prompt section; **SN** source notes (worksho
 | G25 | Relevant audit trail for writes, not only denials | P§19 | Yes (*fixed now*: allowed rows for journey create/complete, proposal create, milestone and outcome updates) | e2e Workflow (`proposal actions audited`) | Retention period for audit rows | Requires Mark (DPO) |
 | G26 | Organisation isolation, IDOR, CSRF, mass assignment, rate limits | P§19, B18 | Yes | DB as `portal_app`; e2e S2 negative, IDOR, rate limits | — | Confirmed |
 | G27 | Secure headers and a suitable CSP | P§19 | Yes (*fixed now*: per-request nonce CSP without script `unsafe-inline`; COOP; CI headers check) | CI step `Production build … headers-check`; e2e `Console…` (no CSP violation in Chromium) | Payload admin keeps a static policy with `unsafe-inline` (G-CSP-ADMIN) | Proposal |
-| G-CSP-ADMIN | CSP for Payload's admin UI | P§19 | Partial | headers-check covers `/admin`, `/api` baseline | Third-party admin code; nonce support not verified | Proposal (revisit with Payload upgrade) |
+| G-CSP-ADMIN | CSP for Payload's admin UI | P§19 | Partial (*M11*: Payload's JSON editor no longer needs a CDN; Monaco is self-hosted, the static admin policy keeps `script-src 'self' 'unsafe-inline'` and adds only `worker-src 'self' blob:`) | headers-check covers `/admin`, `/api` baseline; CI job `e2e-admin` drives the admin in Chromium with a console check | Third-party admin code; nonce support not verified, so `'unsafe-inline'` stays for /admin only | Proposal (revisit with Payload upgrade); DR-M11-5 |
 | G28 | Real Keycloak authentication | P§7, P§19, SN workshop | Partial | adapter + unit; production build has no persona sign-in (CI) | No realm or client exists | Requires Mark |
 | G29 | Email channel | P§15 | Partial | preview adapter only; Payload email adapter sends nothing | Real adapter, consent wording, retention | Requires Mark |
 | G30 | Multi-level approval authority (amount thresholds) | P§16 | No | one approval level | Authority matrix | Requires Mark |
@@ -369,3 +369,29 @@ period after acceptance; journey events in order; decision-log rule ids; audit r
 overview showing the journey in Measure. Every page in the whole e2e run is watched for console errors and uncaught
 exceptions (final `Console` check). The full 7 × 7 proposal transition matrix is a unit test; database-level
 guarantees are DB tests as `portal_app`.
+
+## 8. M11 additions and the human-workflow audit
+
+**Outcome verification** (`db/portal/006_outcome_verification.sql`): `target_set → result_recorded → evidence_submitted →
+verification_pending → verified | returned` (a return needs a reason). Any new result is a new append-only version and
+starts again at `result_recorded`; earlier versions, evidence and reviews stay. The page shows the self-reported value
+(latest version) next to the verified value (the version a reviewer verified), each as achieved / exceeded / not at
+target, following the metric's direction (lower or higher is better). Verification writes `outcome.verified` to
+`journey_events` (not a rule trigger).
+
+**Conversation mode**: `?mode=chat` on the discovery page is the same journey, question set, branching, validation and
+answer endpoint as the form; switching keeps every answer and creates nothing.
+
+**Audit of the human flows** (who does what, where it is now visible):
+
+| Persona | Human work | Where | Status in M11 |
+|---|---|---|---|
+| Customer | answers discovery (form or conversation), drafts and submits proposals, records results and evidence, requests verification, asks for help | journey page, `/workspace/chat`, delivery tab | sees the actions on their journeys read-only on `/workspace/actions`; receives responses and correction requests as portal messages |
+| Consultant (delegated) | discovery review, help requests (respond / request correction / complete), result recording, outcome verification of results they did not record | `/workspace/actions`, delivery tab | routed automatically (demonstration routing, DR-M11-4) |
+| Approver (assigned) | commercial review, outcome verification | `/workspace/actions` → proposal tab / delivery tab | completes with the review record; never routed their own version |
+| Gainsight AE | prepares pathways in the AE desk | workspace | no routed actions yet (AE assignment is DR-C4) |
+| Partner | answers a granted journey | journey page | no organisation scope, so no actions (tested) |
+
+Negative permissions are tested in `scripts/db-m11-test.ts` (services and direct SQL as `portal_app`) and
+`scripts/e2e-m11.mjs` (HTTP): only the assignee moves a manual action, derived actions follow their subject, history is
+insert-only.

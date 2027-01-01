@@ -80,7 +80,7 @@ export function Discovery({ journeyId, qs, initial, startAt, locked }: { journey
         {q ? (
           <form key={q.qid} className="step-in" onSubmit={(e) => { e.preventDefault(); submit('answered') }} noValidate data-testid="question-form" data-qid={q.qid}>
             <fieldset className="question" aria-describedby={`reason-${q.qid}${error ? ` err-${q.qid}` : ''}`}>
-              <legend id="q-legend" ref={(el) => { headRef.current = el }} tabIndex={-1} data-testid="question-prompt">{q.prompt}</legend>
+              <legend data-testid="question-prompt"><span id="q-legend" ref={(el) => { headRef.current = el }} tabIndex={-1}>{q.prompt}</span></legend>
               <p className="reason" id={`reason-${q.qid}`}><b>Why we ask:</b> {q.reason}</p>
               <div className="question-body" ref={bodyRef}>
                 <Input q={q} value={draft} onChange={(v) => { setDraft(v); setError(null) }} invalid={!!error} />

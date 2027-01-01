@@ -11,11 +11,32 @@ import { ctxOf, UUID, type Actor } from './types'
 
 export type Journey = { id: string; org_id: string; org_name: string; org_kind: string; objective_key: string; objective_text: string | null; question_set_key: string; question_set_version: number; stage: string; status: string; current_qid: string | null; started_at: string; discovery_completed_at: string | null; updated_at: string }
 
-export const tx = <T>(a: Actor, fn: (t: Tx) => Promise<T>, pool?: pg.Pool) => withActor(ctxOf(a), fn, pool)
+type AuditRow = [orgId: string | null, actor: string, action: string, resource: string, resourceId: string | null, result: string, correlationId: string]
+const INSERT_AUDIT = 'INSERT INTO portal.audit_events (org_id, actor, action, resource, resource_id, result, correlation_id) VALUES ($1,$2,$3,$4,$5,$6,$7)'
+/** Denials recorded in the transaction a client is running, so they survive that transaction's rollback. */
+const denials = new WeakMap<Tx, AuditRow[]>()
+/**
+ * One transaction as the actor. A denial is usually followed by a thrown HttpError, which rolls the transaction back and
+ * with it the denial's audit row; so after a rollback the denials it recorded are written again in a small transaction
+ * of their own (same actor scope, insert-only policy). Nothing else of the failed transaction is replayed.
+ */
+export async function tx<T>(a: Actor, fn: (t: Tx) => Promise<T>, pool?: pg.Pool): Promise<T> {
+  const mine: AuditRow[] = []
+  try {
+    return await withActor(ctxOf(a), async (t) => { denials.set(t, mine); try { return await fn(t) } finally { denials.delete(t) } }, pool)
+  } catch (e) {
+    if (mine.length) {
+      await withActor(ctxOf(a), async (t) => { for (const r of mine) await t.query(INSERT_AUDIT, r) }, pool)
+        .catch((err) => console.error('audit: denial could not be written after rollback', (err as { code?: string }).code ?? 'error'))
+    }
+    throw e
+  }
+}
 
 export async function audit(t: Tx, a: Actor, action: string, resource: string, resourceId: string | null, result: 'allowed' | 'denied' | 'error', orgId: string | null = null) {
-  await t.query('INSERT INTO portal.audit_events (org_id, actor, action, resource, resource_id, result, correlation_id) VALUES ($1,$2,$3,$4,$5,$6,$7)',
-    [orgId, a.principalId, action, resource, resourceId && UUID.test(resourceId) ? resourceId : null, result, uuidv7()])
+  const row: AuditRow = [orgId, a.principalId, action, resource, resourceId && UUID.test(resourceId) ? resourceId : null, result, uuidv7()]
+  await t.query(INSERT_AUDIT, row)
+  if (result === 'denied') denials.get(t)?.push(row)
 }
 
 const J_SELECT = `SELECT j.*, o.name AS org_name, o.kind AS org_kind FROM portal.journeys j JOIN portal.organizations o ON o.id = j.org_id`
@@ -29,6 +50,18 @@ export async function listJourneys(t: Tx) { return (await t.query(`${J_SELECT_P}
 export async function getJourney(t: Tx, a: Actor, id: string): Promise<Journey | null> {
   if (!UUID.test(id)) { await audit(t, a, 'read', 'journey', null, 'denied'); return null }
   const j = (await t.query(`${J_SELECT_P} WHERE j.id = $1`, [id])).rows[0] as Journey | undefined
+  if (!j) { await audit(t, a, 'read', 'journey', id, 'denied'); return null }
+  return j
+}
+
+/**
+ * Load one journey and lock its row until the transaction ends (SELECT … FOR UPDATE OF j), so a stage decision made on it
+ * cannot race another transaction that changes the stage (security F12/F14). RLS still decides visibility: an id the actor
+ * cannot see returns null exactly like getJourney (and records the same denial).
+ */
+export async function lockJourney(t: Tx, a: Actor, id: string): Promise<Journey | null> {
+  if (!UUID.test(id)) { await audit(t, a, 'read', 'journey', null, 'denied'); return null }
+  const j = (await t.query(`${J_SELECT_P} WHERE j.id = $1 FOR UPDATE OF j`, [id])).rows[0] as Journey | undefined
   if (!j) { await audit(t, a, 'read', 'journey', id, 'denied'); return null }
   return j
 }
@@ -65,6 +98,7 @@ export async function saveAnswer(t: Tx, a: Actor, j: Journey, qid: string, ans: 
 }
 
 export async function revisions(t: Tx, journeyId: string, qid?: string) {
+  // nosemgrep: portal-sql-string-interpolation -- the interpolated text is a constant clause; the value is the $2 parameter
   return (await t.query(`SELECT r.qid, r.revision, r.state, r.value, r.changed_at, p.display_name AS by FROM portal.answer_revisions r LEFT JOIN portal.people_in_scope p ON p.id = r.changed_by
     WHERE r.journey_id = $1 ${qid ? 'AND r.qid = $2' : ''} ORDER BY r.changed_at DESC, r.revision DESC`, qid ? [journeyId, qid] : [journeyId])).rows
 }

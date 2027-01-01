@@ -1,0 +1,62 @@
+# Decepticon red-team scan (manual only). NOT YET RUN: it needs a model-provider API key that Ram adds as the repository
+# secret ANTHROPIC_API_KEY. Without it the job stops at the first step with an error, so it can never show as a pass.
+# docs/SECURITY.md §9 and docs/SECURITY-REVIEW.md §5 (M12) describe what it does, what it would cost and its residual risks.
+#
+# Source: github.com/BitterSecurity/Decepticon (Apache-2.0), composite action .github/actions/decepticon-scan at commit
+# 8d4f4f66f5ce27efc48aee33e337d43bd633db4c: the last commit before upstream removed the standalone CI scan entry point
+# (commit 284c7520, issue #1059, 22 Oct 2026). The Python packages are pinned to 1.5.2 (the release before that removal)
+# BEFORE the action runs, so its own unpinned `pip install decepticon` finds the requirement satisfied and does not pull a
+# newer release that no longer ships `decepticon.cli scan`.
+#
+# Mode: source only (target ./, the checkout; no deployed URL), full scope (scope-mode full: no git diff), fail on high.
+# SARIF is NOT uploaded to Code Scanning (that needs security-events: write, which this repository's supply-chain check
+# refuses); it is kept as a workflow artifact instead.
+name: decepticon
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: decepticon-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Model key present (otherwise stop here; a missing key is "not run", never a pass)
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          if [ -z "${ANTHROPIC_API_KEY:-}" ]; then
+            echo "::error title=Decepticon scan not run::The repository secret ANTHROPIC_API_KEY is not set. Decepticon needs a model-provider key (paid usage). Ram adds it under Settings > Secrets and variables > Actions; until then this workflow has NOT run and must not be reported as a pass."
+            exit 1
+          fi
+          echo "model key present (value masked)"
+      - run: git config --global init.defaultBranch main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - name: Pin the Decepticon CLI to 1.5.2 (the pinned action's own install then finds it satisfied)
+        run: python3 -m pip install --user "decepticon==1.5.2" "decepticon-core==1.5.2" "langgraph-sdk==0.4.17"
+      - name: Decepticon scan (source only, full scope, fail on high)
+        id: scan
+        uses: BitterSecurity/Decepticon/.github/actions/decepticon-scan@8d4f4f66f5ce27efc48aee33e337d43bd633db4c
+        with:
+          target: './'
+          scan-mode: standard
+          scope-mode: full
+          fail-on: high
+          sarif-output: decepticon.sarif
+          upload-sarif: 'false'
+          decepticon-version: '1.5.2'
+          instruction: 'Source-only review of this repository (a Next.js 16 + Payload 3 + PostgreSQL RLS portal prototype). Do not contact any host other than the local Decepticon stack. All data is fictional.'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      - name: Keep the SARIF report
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with: { name: decepticon-sarif, path: decepticon.sarif, if-no-files-found: ignore }

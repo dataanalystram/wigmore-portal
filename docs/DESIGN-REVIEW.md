@@ -134,3 +134,15 @@ routes to an objective (next step, suggested card, empty state). Open for the ne
 Pass 5 adds `16-proposal-returned-for-changes`, `17-proposal-declined`, `18-delivery-beyond-target`, `19-landing-hero-preview`, `20-journey-tabs-mobile-hint` (390px) and `21-rule-console`. The current set in `docs/screenshots/` is the evidence artifact of run 52832235165 (68 PNGs).
 
 M10 adds `docs/screenshots/m10/` (Chromium set, 1200 px, 8-bit) and `docs/screenshots/m10/{firefox,webkit}/` samples, from the evidence artifact of run 52855775438.
+
+## M11 (31 Dec 2026): open nits closed
+
+Screens from the evidence artifacts of run 52893907044 (`evidence`, `evidence-admin`).
+
+| Screen | Finding | Fix | Checked by |
+|---|---|---|---|
+| Conversation | A "Saved: …" bubble repeated the answer the answered pair above already shows | Bubble removed; the pair (question, answer, Change) is the confirmation | screenshot `m11/chromium/chat-switch` |
+| Payload admin, rule saved | A stray red toast behind the success toast | It was the real, expected error toast of the preceding invalid-save test (Sonner keeps error toasts until closed); e2e-admin checks it is that error and closes it before the valid save | e2e-admin 16/16; screenshot `admin-rule-config` |
+| Outcome meter beyond target | "Target" label at the scale's right end while the mark moved inward | Label centred under the mark (kept 12 % off the edges) | screenshot `preview/18-delivery-beyond-target` |
+| History rail | A long "approver · requested changes vN" line pushed the time onto its own line | The time keeps its line; the text wraps in its own column | screenshot only |
+| Rule cards on phones | The first ghost action sat 10 px in from the labels above it | Offset by the ghost button's own padding below 720 px | screenshot only |

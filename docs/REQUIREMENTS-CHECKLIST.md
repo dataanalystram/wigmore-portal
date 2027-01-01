@@ -1,5 +1,9 @@
 # Requirements traceability
 
+M12 (1 Jan 2027): run 53084018266 on `1b93a3c` (branch `m12`, PR #3), all nine jobs green; M12 rows at the end of the table.
+
+M11 final 31 Dec 2026: run 53049168612 on `4c4bff3` (branch `m11`, PR #2), all nine jobs green (correction: an earlier version of this line called run 52893907044 all green; it had 8 of 9). M11 rows at the end. The M10 line below is kept as it was, with one correction: its "DB 32/32" counted 32 reported tests of 34 defined (each DB file's last test was cut off by process.exit in after(); fixed in M11).
+
 Updated 30 Dec 2026 (night, M10) at commit `47a058e` of branch `m10` (PR #1). CI evidence: run 52858060005, all five jobs green (unit 56/56, contract 27/27, guard 5/5, DB 32/32, headers-check 174/174, e2e 35/35, e2e-m10 Chromium 14/14, Firefox 9/9, WebKit 9/9, faults 3/3). M10 requirements are traced row by row in `docs/COVERAGE-MATRIX.md`; this file keeps the master-spec rows.
 
 Status means:
@@ -79,7 +83,7 @@ Evidence files referred to as local-*.txt are in docs/evidence/ (for example loc
 | R22.7 | Dependency audit, secret scan, security tests | §22 | Done | CI run 52858060005: `dependencies` (audit gate), `secrets-scan` (gitleaks), `static-analysis` (Semgrep), `migration-snapshot` success; client bundle scan; headers-check 174/174 | js-yaml 4.3.3 for GHSA-2xrw-5p2q-h55j (M10); one reviewed gitleaks fingerprint (prose) in `.gitleaksignore` |
 | R23.1–8 | 8 demo scenarios on one engine | §23 | Done | e2e S1–S8 each passed in a browser with its persona in CI run 52810235854 (job `test`) |  |
 | R24.1 | Pilot evidence measured, no invented baselines | §24 | Done | pilotMetrics(); DB test; UI "no improvement claimed" | |
-| R25.1 | README, env example, Docker Compose, migrations, seed, test commands, docs, evidence, limitations | §25 | Partial | README.md, .env.example, docker-compose.yml, migrations, seed, docs/ | `docker compose up` UNTESTED (no Docker in the sandbox; CI uses service containers) |
+| R25.1 | README, env example, Docker Compose, migrations, seed, test commands, docs, evidence, limitations | §25 | Done | README.md, .env.example, docker-compose.yml, migrations, seed, docs/; `docker compose up -d --build`, both health checks, migrations and seed in the app container: CI run 53049168612 (job `compose-smoke`) | Not a production image; TLS and a real proxy UNTESTED |
 | R25.2 | No deploy, spend or live data; repository visibility | §25 | Done | github.com/dataanalystram/wigmore-portal is public (changed after M9): fictional data only, no real names, transcript text, internal addresses or private repository names (checked in M10) | No deploy job in CI |
 | R27 | Definition of done | §27 | Partial | Rows above; docs/WORKFLOW.md gap table | Remaining: real Keycloak, hosting, owners' decisions (WORKFLOW.md "Requires Mark" rows) |
 | R28 | Research → design → build in order; stop only for escalations | §28 | Done | M0 first; escalations listed in HANDOFF | |
@@ -101,3 +105,19 @@ Evidence files referred to as local-*.txt are in docs/evidence/ (for example loc
 | M10 | Ram's ten M10 requirements (personalisation configuration, experiences, website personalisation, in-app engagement, multichannel, evidence, end-to-end coverage, design and accessibility, security and regression, delivery boundaries) | M10 brief | Done (see matrix) | `docs/COVERAGE-MATRIX.md`: 68 done with ci evidence, 4 partial, 5 simulated by design, 4 requires mark, 3 untested of 84 rows; CI run 52858060005 | Partial, Requires Mark and Untested rows are listed there and in MILESTONES M10 |
 | M10.I | Interaction inventory: every control classified | M10 brief §7 | Done | `docs/INTERACTION-INVENTORY.md` from `interactions.json` of CI run 52855775438 | One broken control (Correct) fixed |
 | M10.D | Leadership decision register | M10 brief §10 | Done | `docs/DECISION-REGISTER.md` (18 decisions) | The decisions are Mark's |
+| M11.1 | Conversational discovery over the same journey | M11 brief item 1 | Done | CI run 53049168612 (job `test`): unit-m11, e2e-m11 Conversation ×4 | Chromium only |
+| M11.2 | Outcome verification | item 2 | Done | CI run 53049168612 (job `test`): db-m11, e2e-m11 | Customer-side signature: DR-M11-2 |
+| M11.3 | Engagement-to-outcome evidence | item 3 | Done | CI run 53049168612 (job `test`): db-m11, e2e-m11 | Observed association only (DR-M11-3) |
+| M11.4 | Human workflows (assigned actions) | item 4 | Partial | CI run 53049168612 (job `test`): db-m11, e2e-m11 | Routing and due dates are demonstration values (DR-M11-4, Requires Mark) |
+| M11.5 | Payload admin UI verified | item 5 | Done | CI run 53049168612 (job `e2e-admin`): 16/16 | Chromium only |
+| M11.6 | Website personalisation demo | item 6 | Partial | CI run 53049168612 (job `test`): e2e-m11 Website demo ×4 | Simulated by design: local demo, not the public site |
+| M11.7 | Docker Compose portability | item 7 | Done | CI run 53049168612 (job `compose-smoke`): build, both health checks, migrations 7/7 + seed in the container; / 200; /workspace 200 carrying the redirect to /sign-in?next=/workspace (meta refresh + NEXT_REDIRECT 307) and no workspace content; /sign-in 200 with personas; /admin 200 carrying the redirect to /admin/login; /admin/login 200; torn down | Not a production image |
+| M11.8 | Legacy e2e on Firefox and WebKit | item 8 | Partial | CI run 53049168612 (jobs `e2e-xbrowser (firefox|webkit)`): firefox 35/35 + 9/9, webkit 35/35 + 9/9 with 1 PARTIAL step | Firefox done. WebKit: the Runner controls reload runs as goto(same URL) because of a Playwright 1.56.1 WebKit crash (MILESTONES M11 closeout). Playwright WebKit on Linux is not Safari |
+| M11.9 | Decision register tiers | item 9 | Done | `docs/DECISION-REGISTER.md` (the deliverable) | Decisions are Mark's (Requires Mark) |
+| M11.10 | Final matrix and freeze | item 10 | Done | CI run 53049168612: all nine jobs green; `docs/COVERAGE-MATRIX.md` M11 and UNTESTED sections; PR #2 ready for review, not merged | UNTESTED: real Keycloak, real proxy/TLS, real email, real Safari and devices, screen reader, file uploads |
+| M12.1 | Decepticon-method review: findings F12 onwards, each proven by a failing test before its fix | M12 brief, tasks 1–2 | Done | Red: run 53079817734 (job `test` 164366741096): unit-m12 2 fail, db-m12 7 fail. Green: run 53084018266 (job `test`): unit-m12 7/7, db-m12 11/11 | docs/SECURITY-REVIEW.md §5: F12–F14 Medium, F15–F16 Low, H1 hardening |
+| M12.2 | Server-side session revocation (migration 008, session id in the cookie, sign out everywhere, e2e copied-cookie test) | task 3 | Done | Run 53084018266 (job `test`): db-m12 `sessions: …` ×4, db-test `rls: the identity resolver …`, guard 5/5, e2e-m12 `Sessions: …` ×3, e2e-faults 4/4 | Keycloak end-session: Requires Mark |
+| M12.3 | Journey templates: migration committed, `standard` seeded, template on the stage tracker, admin create → publish → customer sees it | task 4 | Done | Run 53084018266 (jobs `e2e-admin` 20/20, `test` e2e-m12, `migration-snapshot` current) | |
+| M12.4 | Chat: no `role="alert"` inside the live log | task 5 | Done | Run 53084018266 (job `test`): e2e-m12 `Conversation: an error note is announced by the log only …` | Real screen reader UNTESTED (U5) |
+| M12.5 | Decepticon tool run | task 6 | Not started | `decepticon.yml` not yet run: needs a repo secret from Ram; upstream removed the action after 8d4f4f6. Never counted as a pass | Requires Mark (paid model usage) |
+| M12.6 | One fully green run: 9 jobs, authz matrix, supply chain, SBOM | task 7 | Done | Run 53084018266 on `1b93a3c`: 9 of 9 jobs green (docs/SECURITY-REVIEW.md §5.4) | |

@@ -2,12 +2,15 @@ import { createHash } from 'node:crypto'
 import { EncryptJWT, jwtDecrypt, type JWTPayload } from 'jose'
 /**
  * Portal session cookie: A256GCM-sealed (same construction as the website's Wigmore ID session), httpOnly,
- * SameSite=Lax, Secure on https origins, 8 h absolute lifetime. Holds the identity subject and, for Keycloak, the
- * refresh token (never the access token). Roles and organisation access are re-resolved on every request.
+ * SameSite=Lax, Secure on https origins, 8 h absolute lifetime. Holds the identity subject, the server-side session id
+ * (`sid`, portal.sessions, db/portal/008) and, for Keycloak, the refresh token (never the access token). Roles and
+ * organisation access are re-resolved on every request THROUGH that session, so sign-out revokes a copied cookie.
  */
-export const SESSION_COOKIE = 'wp_session'
+/** On an https origin the cookie carries the __Host- prefix (Secure, Path=/, no Domain enforced by the browser). */
+export const sessionCookieName = (o = (process.env.PORTAL_ORIGIN ?? 'http://localhost:3000')) => (o.startsWith('https://') ? '__Host-wp_session' : 'wp_session')
+export const SESSION_COOKIE = sessionCookieName()
 export const SESSION_MAX_S = 8 * 3600
-export type SessionClaims = { sub: string; src: 'dev' | 'keycloak'; roles?: string[]; rt?: string; idt?: string; next?: number; started: number }
+export type SessionClaims = { sub: string; sid: string; src: 'dev' | 'keycloak'; roles?: string[]; rt?: string; idt?: string; next?: number; started: number }
 
 const key = () => {
   const s = process.env.PORTAL_SESSION_KEY
@@ -26,5 +29,6 @@ export async function readSessionToken(token: string | undefined): Promise<Sessi
   const s = await unseal<SessionClaims>(token)
   if (!s) return null
   if (Math.floor(Date.now() / 1000) - s.started > SESSION_MAX_S) return null
+  if (typeof s.sid !== 'string' || !s.sid) return null // M12: a cookie without a server-side session is not a session
   return s
 }

@@ -6,3 +6,4 @@ node_modules/
 test-results/
 /screenshots-tmp/
 next-env.d.ts
+/public/vendor/
