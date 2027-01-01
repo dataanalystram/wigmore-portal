@@ -54,6 +54,18 @@ export async function getJourney(t: Tx, a: Actor, id: string): Promise<Journey |
   return j
 }
 
+/**
+ * Load one journey and lock its row until the transaction ends (SELECT … FOR UPDATE OF j), so a stage decision made on it
+ * cannot race another transaction that changes the stage (security F12/F14). RLS still decides visibility: an id the actor
+ * cannot see returns null exactly like getJourney (and records the same denial).
+ */
+export async function lockJourney(t: Tx, a: Actor, id: string): Promise<Journey | null> {
+  if (!UUID.test(id)) { await audit(t, a, 'read', 'journey', null, 'denied'); return null }
+  const j = (await t.query(`${J_SELECT_P} WHERE j.id = $1 FOR UPDATE OF j`, [id])).rows[0] as Journey | undefined
+  if (!j) { await audit(t, a, 'read', 'journey', id, 'denied'); return null }
+  return j
+}
+
 export async function createJourney(t: Tx, a: Actor, d: { orgId: string; objectiveKey: string; objectiveText?: string | null; qsKey: string; qsVersion: number; firstQid: string | null }) {
   if (!a.orgIds.includes(d.orgId)) throw new Error('not allowed')
   const r = await t.query(`INSERT INTO portal.journeys (org_id, objective_key, objective_text, question_set_key, question_set_version, current_qid, created_by)

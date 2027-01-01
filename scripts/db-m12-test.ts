@@ -9,7 +9,7 @@ import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
 import pg from 'pg'
 import { appPool } from '../src/db/pool'
-import { resolvePrincipal } from '../src/db/withActor'
+import { openSession, resolvePrincipal, revokeSession } from '../src/db/withActor'
 import * as svc from '../src/portal/services'
 import { HttpError } from '../src/portal/services'
 import { recordInteraction } from '../src/portal/engagement'
@@ -19,7 +19,7 @@ const owner = new pg.Pool({ connectionString: process.env.DATABASE_URI })
 const actors: Record<string, Actor> = {}
 const ids: Record<string, string> = {}
 async function actor(key: string): Promise<Actor> {
-  const p = await resolvePrincipal(`dev:${key}`)
+  const p = await resolvePrincipal(`dev:${key}`, await openSession(`dev:${key}`, 3600)) // M12: through a live session
   assert.ok(p, `persona ${key} seeded`)
   return { principalId: p.principal_id, subject: `dev:${key}`, name: p.display_name, kind: p.kind, roles: p.roles as never, orgIds: p.org_ids, journeyIds: p.journey_ids, preferences: p.preferences }
 }
@@ -90,9 +90,9 @@ test('F13 outcome verification: a verify (or return) for a version that is no lo
   await cycle(70)
   const seen = (await owner.query('SELECT current_version FROM portal.outcomes WHERE id = $1', [oc])).rows[0].current_version as number
   await cycle(79) // v(seen+1) is now pending
-  const verify = (version?: number) => svc.outcomeAction(actors.avery, oc, { action: 'verify', ...(version === undefined ? {} : { version }) } as never)
+  const verify = (version?: number) => svc.outcomeAction(actors.avery, oc, { action: 'verify', ...(version === undefined ? {} : { version }) })
   assert.equal(await status(verify(seen)), 409, 'stale verify refused')
-  assert.equal(await status(svc.outcomeAction(actors.avery, oc, { action: 'return', reason: 'Use the audited report please.', version: seen } as never)), 409, 'stale return refused')
+  assert.equal(await status(svc.outcomeAction(actors.avery, oc, { action: 'return', reason: 'Use the audited report please.', version: seen })), 409, 'stale return refused')
   assert.equal(await status(verify()), 422, 'a verify without the version it is for is refused')
   const o = (await owner.query('SELECT status, verified_version, current_version FROM portal.outcomes WHERE id = $1', [oc])).rows[0]
   assert.equal(o.status, 'verification_pending'); assert.equal(o.verified_version, null); assert.equal(o.current_version, seen + 1)
@@ -136,4 +136,51 @@ test('F16 engagement interactions: concurrent identical interactions record exac
   assert.equal(await interactions('completed'), 1, 'one event')
   assert.equal(r.filter((x) => x.recorded).length, 1, 'one request says recorded')
   assert.deepEqual(await recordInteraction(actors.theo, { kind: 'completed', correlationId: CLICKED, ruleId: 'journey-deliver-banner' }), { recorded: false }, 'a later repeat is a no-op')
+})
+
+// ---------------------------------------------------------------- M12 item 3: server-side session revocation (db/portal/008)
+const resolves = async (subject: string, sid: string | null) => (await resolvePrincipal(subject, sid)) !== null
+
+test('sessions: portal_app has no direct access to portal.sessions (no grant, forced RLS); only the three functions reach it', async () => {
+  const app = appPool()
+  for (const sql of ['SELECT * FROM portal.sessions', `INSERT INTO portal.sessions (principal_id, expires_at) VALUES ('${actors.sam.principalId}', now())`, 'UPDATE portal.sessions SET revoked_at = NULL', 'DELETE FROM portal.sessions'])
+    await assert.rejects(app.query(sql), (e: { code?: string }) => e.code === '42501', sql.split(' ')[0])
+  const t = (await owner.query(`SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid = 'portal.sessions'::regclass`)).rows[0]
+  assert.deepEqual(t, { relrowsecurity: true, relforcerowsecurity: true })
+  assert.equal(await openSession('dev:nobody-here', 600), null, 'an unknown subject gets no session')
+  await assert.rejects(openSession('dev:sam', 30), (e: { code?: string }) => e.code === 'P0001', 'lifetime below a minute refused')
+  await assert.rejects(openSession('dev:sam', 90000), (e: { code?: string }) => e.code === 'P0001', 'lifetime above a day refused')
+})
+
+test('sessions: sign-out revokes that session only; a copy of its cookie no longer resolves, other sessions still do', async () => {
+  const a = await openSession('dev:sam', 600), b = await openSession('dev:sam', 600)
+  assert.ok(a && b && a !== b)
+  assert.equal(await resolves('dev:sam', a), true); assert.equal(await resolves('dev:sam', b), true)
+  assert.equal(await revokeSession('dev:sam', a, false), 1)
+  assert.equal(await resolves('dev:sam', a), false, 'revoked session refused')
+  assert.equal(await resolves('dev:sam', b), true, 'the other browser stays signed in')
+  assert.equal(await revokeSession('dev:sam', a, true), 0, 'a revoked session cannot sign anyone out everywhere')
+  assert.equal(await resolves('dev:sam', b), true)
+  assert.equal(await resolves('dev:sam', null), false, 'no session id, no principal')
+  assert.equal(await resolves('dev:sam', 'not-a-uuid'), false)
+})
+
+test('sessions: sign out everywhere revokes every live session of that person and nobody else\'s; a wrong subject revokes nothing', async () => {
+  const s1 = await openSession('dev:theo', 600), s2 = await openSession('dev:theo', 600), other = await openSession('dev:sam', 600)
+  assert.equal(await revokeSession('dev:sam', s1, true), 0, "Sam cannot end Theo's sessions with Theo's session id")
+  assert.equal(await resolves('dev:theo', s1), true)
+  const n = await revokeSession('dev:theo', s1, true)
+  assert.ok(n >= 2, `revoked ${n}`)
+  assert.equal(await resolves('dev:theo', s1), false); assert.equal(await resolves('dev:theo', s2), false)
+  assert.equal(await resolves('dev:sam', other), true, 'other people stay signed in')
+  const reasons = (await owner.query(`SELECT revoked_reason, count(*)::int n FROM portal.sessions WHERE id = ANY($1::uuid[]) GROUP BY 1`, [[s1, s2]])).rows
+  assert.deepEqual(reasons, [{ revoked_reason: 'sign_out_everywhere', n: 2 }])
+  assert.ok(await resolves('dev:theo', await openSession('dev:theo', 600)), 'signing in again works')
+})
+
+test('sessions: an expired session is refused even though the cookie is still sealed and unexpired', async () => {
+  const sid = await openSession('dev:cora', 600)
+  assert.equal(await resolves('dev:cora', sid), true)
+  await owner.query(`UPDATE portal.sessions SET expires_at = now() - interval '1 second' WHERE id = $1`, [sid])
+  assert.equal(await resolves('dev:cora', sid), false)
 })

@@ -7,7 +7,7 @@ import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
 import pg from 'pg'
 import { appPool } from '../src/db/pool'
-import { resolvePrincipal, withActor } from '../src/db/withActor'
+import { openSession, resolvePrincipal, withActor } from '../src/db/withActor'
 import * as repo from '../src/portal/repo'
 import * as svc from '../src/portal/services'
 import { HttpError } from '../src/portal/services'
@@ -21,7 +21,8 @@ const app = new pg.Pool({ connectionString: process.env.PORTAL_DATABASE_URI })
 const actors: Record<string, Actor> = {}
 const ids: Record<string, string> = {}
 async function actor(key: string): Promise<Actor> {
-  const p = await resolvePrincipal(`dev:${key}`, app)
+  const sid = await openSession(`dev:${key}`, 3600, app) // M12: a principal resolves only through a live session
+  const p = await resolvePrincipal(`dev:${key}`, sid, app)
   assert.ok(p, `persona ${key} seeded`)
   return { principalId: p.principal_id, subject: `dev:${key}`, name: p.display_name, kind: p.kind, roles: p.roles as never, orgIds: p.org_ids, journeyIds: p.journey_ids, preferences: p.preferences }
 }
@@ -70,10 +71,14 @@ test('rls: append-only tables cannot be updated or deleted by the app role', asy
   await assert.rejects(withActor(ctx, (t) => t.query('DELETE FROM portal.decision_logs'), app), /permission denied/)
   await assert.rejects(withActor(ctx, (t) => t.query('DELETE FROM portal.approvals'), app), /permission denied/)
 })
-test('rls: the identity resolver returns one principal only, never others', async () => {
-  const r = await app.query('SELECT * FROM portal.resolve_principal($1)', ['dev:sam'])
+test('rls: the identity resolver returns one principal only, never others, and only through that principal\'s live session', async () => {
+  const sid = (await app.query('SELECT portal.open_session($1, 600) AS id', ['dev:sam'])).rows[0].id
+  const r = await app.query('SELECT * FROM portal.resolve_principal($1, $2)', ['dev:sam', sid])
   assert.equal(r.rowCount, 1)
-  assert.equal((await app.query('SELECT * FROM portal.resolve_principal($1)', ['dev:%'])).rowCount, 0)
+  assert.equal((await app.query('SELECT * FROM portal.resolve_principal($1, $2)', ['dev:%', sid])).rowCount, 0)
+  assert.equal((await app.query('SELECT * FROM portal.resolve_principal($1, $2)', ['dev:mara', sid])).rowCount, 0, "Sam's session does not resolve Mara")
+  // M12: the subject-only resolver of 001 is gone (db/portal/008).
+  await assert.rejects(app.query('SELECT * FROM portal.resolve_principal($1)', ['dev:sam']), (e: { code?: string }) => e.code === '42883')
 })
 
 // ---------------- resource permissions and IDOR

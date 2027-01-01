@@ -7,7 +7,7 @@ import { getActor } from '@/auth/actor'
 import { ActionButton, ScrollTabs } from '@/components/client'
 import { OutcomeForm, ProposalEditor, ReviewForm } from '@/components/ProposalEditor'
 import { Shell } from '@/components/Shell'
-import { ago, Empty, fmtDate, OutcomeMeter, stageLabel, STAGES, Status, ownerLabel, withUnit } from '@/components/ui'
+import { ago, Empty, fmtDate, OutcomeMeter, Status, ownerLabel, withUnit } from '@/components/ui'
 import { outcomeProgress, outcomeReadings, outcomeScale } from '@/engine/outcomes'
 import { OutcomeVerification } from '@/components/OutcomeVerification'
 import { loadJourney } from '@/portal/services'
@@ -31,7 +31,6 @@ export default async function JourneyPage({ params, searchParams }: { params: Pr
   const prop = d.proposal
   const v = prop?.versions?.[0]
   const author = canAuthorProposal(actor) && actor.orgIds.includes(j.org_id)
-  const stageIdx = STAGES.indexOf(j.stage as (typeof STAGES)[number])
   const canDraft = author && !!d.roadmap && (!prop || ['rejected', 'withdrawn'].includes(prop.status))
   const canAskHelp = has(actor, 'customer', 'prospect') && actor.orgIds.includes(j.org_id) && j.status === 'active'
   const lastReview = prop?.approvals?.[0] as { decision: string; comment: string | null; approver_name: string | null; version: number } | undefined
@@ -43,9 +42,11 @@ export default async function JourneyPage({ params, searchParams }: { params: Pr
           <h1 data-testid="journey-title" className={(j.objective_text ?? '').length > 60 ? 'title-long' : undefined}>{j.objective_text ?? d.objective?.title}</h1>
           <p className="small muted">{d.objective?.title} · started {fmtDate(j.started_at)} · question set {j.question_set_key} v{j.question_set_version}</p>
           {/* The journey's stage is shown once, here; tabs show the status of their own object (proposal, milestone). */}
-          <ol className="stages" aria-label="Journey stages" data-stage={j.stage}>
-            {STAGES.map((s, i) => <li key={s} data-state={i < stageIdx ? 'done' : i === stageIdx ? 'current' : 'next'} aria-current={s === j.stage ? 'step' : undefined} data-testid={s === j.stage ? 'journey-stage' : undefined}>{stageLabel(s)}{s === j.stage && <span className="sr-only"> (current stage)</span>}</li>)}
+          {/* M12: labels and explanations come from the objective's journey template (Payload journey-templates). */}
+          <ol className="stages" aria-label="Journey stages" data-stage={j.stage} data-template={d.template.key} data-testid="journey-stages">
+            {d.stages.map((s) => <li key={s.stage} data-state={s.state} data-stage-key={s.stage} aria-current={s.state === 'current' ? 'step' : undefined} data-testid={s.state === 'current' ? 'journey-stage' : undefined}>{s.label}{s.state === 'current' && <span className="sr-only"> (current stage)</span>}</li>)}
           </ol>
+          {(() => { const cur = d.stages.find((s) => s.state === 'current'); return cur?.summary ? <p className="xs dim stage-summary" data-testid="journey-stage-summary">{cur.summary}{cur.owner ? <> · {cur.owner === 'joint' ? 'you and Wigmore' : cur.owner === 'customer' ? 'your team' : 'Wigmore'}</> : null}</p> : null })()}
         </header>
         {(d.notices.length > 0 || d.engagements.length > 0 || canAskHelp) && <div className="stack-sm journey-engage">
           {d.notices.map((n) => <Notice key={n.id} id={n.id} subject={n.subject} body={n.body} ruleId={n.rule_id} />)}
@@ -171,7 +172,7 @@ export default async function JourneyPage({ params, searchParams }: { params: Pr
                         {h.evidence.map((e, i) => <p key={`e${i}`} className="xs muted">Evidence: {e.source} · {e.by ?? '—'} · {fmtDate(e.at)}</p>)}
                         {h.reviews.map((r, i) => <p key={`r${i}`} className="xs" data-decision={r.decision}>{r.decision === 'verified' ? 'Verified' : 'Returned'} by {r.by ?? '—'} · {fmtDate(r.at)}{r.reason ? ` · “${r.reason}”` : ''}</p>)}
                       </li>)}</ol></details>}
-                    <OutcomeVerification outcomeId={o.id} status={o.status} contributor={o.caps.contributor} canReview={o.caps.reviewer} selfAuthored={o.caps.authored} />
+                    <OutcomeVerification outcomeId={o.id} version={o.current_version} status={o.status} contributor={o.caps.contributor} canReview={o.caps.reviewer} selfAuthored={o.caps.authored} />
                   </>) })()}
                   {o.caps.contributor && <OutcomeForm outcomeId={o.id} />}
                 </li>) })}</ul></section>

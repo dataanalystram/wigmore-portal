@@ -8,12 +8,12 @@ import { postJSON, toast } from './client'
 type Act = 'submit_evidence' | 'request_verification' | 'verify' | 'return'
 const DONE: Record<Act, string> = { submit_evidence: 'Evidence submitted', request_verification: 'Verification requested. An authorised reviewer is asked to check it.', verify: 'Result verified', return: 'Result returned with your reason' }
 
-export function OutcomeVerification({ outcomeId, status, contributor, canReview, selfAuthored }: { outcomeId: string; status: string; contributor: boolean; canReview: boolean; selfAuthored: boolean }) {
+export function OutcomeVerification({ outcomeId, version, status, contributor, canReview, selfAuthored }: { outcomeId: string; version: number; status: string; contributor: boolean; canReview: boolean; selfAuthored: boolean }) {
   const router = useRouter()
   const [busy, setBusy] = useState<Act | null>(null)
   const [reference, setReference] = useState('')
   const [reason, setReason] = useState('')
-  async function act(action: Act, body: Record<string, string> = {}) {
+  async function act(action: Act, body: Record<string, string | number> = {}) {
     setBusy(action)
     const r = await postJSON(`/portal-api/outcomes/${outcomeId}/verification`, { action, ...body })
     setBusy(null)
@@ -30,12 +30,12 @@ export function OutcomeVerification({ outcomeId, status, contributor, canReview,
         </form>)}
       {contributor && status === 'evidence_submitted' && <div><button type="button" className="btn btn-primary btn-sm" onClick={() => act('request_verification')} data-loading={busy === 'request_verification'} data-testid={`outcome-request-verification-${outcomeId}`}>Request verification</button></div>}
       {status === 'verification_pending' && canReview && !selfAuthored && (
-        <div className="stack-sm" data-testid={`outcome-review-${outcomeId}`}>
+        <div className="stack-sm" data-testid={`outcome-review-${outcomeId}`} data-version={version}>
           <label htmlFor={id('reason')} className="small muted">Reason (required to return the result)</label>
           <textarea id={id('reason')} className="textarea" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} data-testid={`outcome-reason-${outcomeId}`} />
           <div className="row">
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => act('verify')} data-loading={busy === 'verify'} data-testid={`outcome-verify-btn-${outcomeId}`}>Verify this result</button>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => { if (reason.trim().length < 5) { toast('Say why the result is returned (a short reason).', 'err'); return } void act('return', { reason }) }} data-loading={busy === 'return'} data-testid={`outcome-return-btn-${outcomeId}`}>Return with reason</button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => act('verify', { version })} data-loading={busy === 'verify'} data-testid={`outcome-verify-btn-${outcomeId}`}>Verify this result</button>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => { if (reason.trim().length < 5) { toast('Say why the result is returned (a short reason).', 'err'); return } void act('return', { reason, version }) }} data-loading={busy === 'return'} data-testid={`outcome-return-btn-${outcomeId}`}>Return with reason</button>
           </div>
         </div>)}
       {status === 'verification_pending' && canReview && selfAuthored && <p className="xs dim" data-testid={`outcome-self-${outcomeId}`}>You recorded or evidenced this result, so another authorised reviewer verifies it.</p>}

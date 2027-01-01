@@ -9,6 +9,7 @@ import type { Rule } from '../engine/decision'
 import type { Pathway } from '../engine/recommend'
 import type { Package } from '../engine/commercial'
 import type { QuestionSet } from '../engine/types'
+import { validateStages, type JourneyTemplate } from '../engine/journeyTemplate'
 
 let p: Promise<Payload> | undefined
 export const payload = () => (p ??= getPayload({ config }))
@@ -68,4 +69,17 @@ export async function pkg(key: string): Promise<Package | null> {
   const r = await (await payload()).find({ ...base, collection: 'packages', where: { key: { equals: key } }, limit: 1 })
   const d: any = r.docs[0]
   return d ? { key: d.key, name: d.name, fictional: d.fictional, lines: (d.lines ?? []).map((l: any) => ({ activity: l.activity, days: l.days, dayRateEur: l.dayRateEur })) } : null
+}
+
+/**
+ * M12: the published journey template with this key (collection journey-templates), or null. A template that does not
+ * pass the stage rules is treated as missing, so the portal falls back to the built-in one (src/engine/journeyTemplate.ts).
+ */
+export async function journeyTemplate(key: string | null | undefined): Promise<JourneyTemplate | null> {
+  if (!key) return null
+  const r = await (await payload()).find({ ...base, collection: 'journey-templates', where: { key: { equals: key } }, limit: 1 })
+  const d: any = r.docs[0]
+  if (!d) return null
+  const stages = (d.stages ?? []).map((s: any) => ({ stage: s.stage, label: s.label, summary: s.summary ?? null, owner: s.owner ?? null }))
+  return validateStages(stages) === true ? { key: d.key, title: d.title, stages } : null
 }

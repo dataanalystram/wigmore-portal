@@ -1,5 +1,6 @@
 /**
- * Route-handler wrapper for every mutation (ADR-0002 in docs/adr). Route Handlers get no framework CSRF check
+ * Route-handler wrapper for every mutation (ADR-0002 in docs/adr). The signed-in actor is resolved through the live
+ * server-side session named in the cookie (M12, db/portal/008): a revoked session answers 401 like a signed-out request. Route Handlers get no framework CSRF check
  * (unlike Server Actions; see docs/adr/0002), so each POST requires: Origin equal to PORTAL_ORIGIN,
  * content-type application/json, a signed-in actor (unless public), a strict body schema (src/lib/validate.ts; mass-assignment guard), a 16 KB body cap,
  * and a per-instance rate limit. Errors never echo input; unexpected errors are logged without parameters.
@@ -50,6 +51,8 @@ export function handler<T, P = Record<string, string>>(schema: V<T>, fn: (a: Act
       if (e instanceof HttpError) return NextResponse.json({ error: e.message, detail: e.detail ?? null }, { status: e.status })
       const pgCode = (e as { code?: string }).code
       if (pgCode === 'P0001' || pgCode === '42501') return NextResponse.json({ error: 'This change is not allowed.' }, { status: 403 }) // trigger or RLS refusal
+      // M12 (F14, F16): a unique index refused a write that raced another request: a conflict, never a 500.
+      if (pgCode === '23505') return NextResponse.json({ error: 'This was changed at the same time by another request. Reload and try again.' }, { status: 409 })
       console.error('[portal-api]', scrubText(String((e as Error).message ?? e)))
       return NextResponse.json({ error: 'Something went wrong. Your last saved answer is safe.' }, { status: 500 })
     }

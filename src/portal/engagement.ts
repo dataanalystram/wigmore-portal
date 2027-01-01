@@ -60,9 +60,11 @@ export async function recordInteraction(a: Actor, input: { kind: 'clicked' | 'di
     if (!d || d.actor !== a.principalId) throw new HttpError(404, 'This item is not available to you.')
     const org = d.org_id ?? a.orgIds[0] ?? null
     if (!org) return { recorded: false }
-    const dup = (await t.query(`SELECT 1 FROM portal.journey_events WHERE actor = $1 AND event = $2 AND data->>'correlationId' = $3 LIMIT 1`, [a.principalId, `engagement_${input.kind}`, input.correlationId])).rowCount
-    if (!dup) await repo.event(t, a, org, d.journey_id, `engagement_${input.kind}`, { ruleId: d.rule_id, ruleVersion: d.rule_version, correlationId: input.correlationId })
-    return { recorded: !dup }
+    // Security F16: one interaction per person, kind and decision, decided by the unique index journey_events_interaction_once
+    // (db/portal/008) rather than a check-then-insert, which parallel requests all passed.
+    const r = await t.query(`INSERT INTO portal.journey_events (org_id, journey_id, event, actor, data) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,
+      [org, d.journey_id, `engagement_${input.kind}`, a.principalId, { ruleId: d.rule_id, ruleVersion: d.rule_version, correlationId: input.correlationId }])
+    return { recorded: r.rowCount === 1 }
   })
 }
 

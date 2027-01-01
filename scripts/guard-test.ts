@@ -27,9 +27,13 @@ test('devPersonasEnabled is false unless explicitly enabled and not production',
 test('session cookie: sealed, tamper-evident, expires', async () => {
   process.env.PORTAL_SESSION_KEY ??= 'x'.repeat(40)
   const { seal, readSessionToken } = await import('../src/auth/session')
-  const t = await seal({ sub: 'dev:sam', src: 'dev', started: Math.floor(Date.now() / 1000) }, 60)
+  const sid = '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b'
+  const t = await seal({ sub: 'dev:sam', sid, src: 'dev', started: Math.floor(Date.now() / 1000) }, 60)
   assert.equal((await readSessionToken(t))?.sub, 'dev:sam')
+  assert.equal((await readSessionToken(t))?.sid, sid)
   assert.equal(await readSessionToken(t.slice(0, -4) + 'AAAA'), null)
-  const old = await seal({ sub: 'dev:sam', src: 'dev', started: Math.floor(Date.now() / 1000) - 9 * 3600 }, 60)
+  const old = await seal({ sub: 'dev:sam', sid, src: 'dev', started: Math.floor(Date.now() / 1000) - 9 * 3600 }, 60)
   assert.equal(await readSessionToken(old), null)
+  // M12: a sealed cookie without a server-side session id (every cookie minted before db/portal/008) is not a session.
+  assert.equal(await readSessionToken(await seal({ sub: 'dev:sam', src: 'dev', started: Math.floor(Date.now() / 1000) }, 60)), null)
 })

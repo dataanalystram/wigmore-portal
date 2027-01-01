@@ -7,7 +7,7 @@ import type { Actor } from '../portal/types'
 
 /**
  * Resolve the signed-in actor for this request (prompt §13 step 1-2). Identity: session cookie (Keycloak or dev
- * persona). Roles: from Keycloak for Keycloak sessions; from the seeded principal for dev personas.
+ * persona) AND its live row in portal.sessions (sign-out and "sign out everywhere" revoke it server-side). Roles: from Keycloak for Keycloak sessions; from the seeded principal for dev personas.
  * Organisations/journeys: ONLY from portal memberships and grants (a role never grants an organisation).
  */
 export async function getActor(): Promise<Actor | null> {
@@ -16,7 +16,8 @@ export async function getActor(): Promise<Actor | null> {
   if (!s) return null
   if (s.src === 'dev' && !devPersonasEnabled()) return null
   if (s.src === 'keycloak') { s = await refreshIfDue(s); if (!s) return null }
-  const p = await resolvePrincipal(s.sub)
+  // M12: through the live server-side session named in the cookie (revoked or expired → signed out).
+  const p = await resolvePrincipal(s.sub, s.sid)
   if (!p) return null
   const roles = (s.src === 'keycloak' ? s.roles ?? [] : p.roles).filter((r): r is PortalRole => (PORTAL_ROLES as readonly string[]).includes(r))
   if (!roles.length) return null

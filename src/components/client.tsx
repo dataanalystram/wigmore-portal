@@ -54,6 +54,22 @@ export function ActionButton({ url, body, children, className = 'btn btn-primary
   )
 }
 
+/**
+ * M12: end every session of this person (other browsers and devices too), server-side (portal.sessions). Copies of any
+ * of those cookies are refused from the next request. Confirms in words, then signs out here as well.
+ */
+export function SignOutEverywhere() {
+  const router = useRouter()
+  const [busy, setBusy] = useState(false)
+  return <button type="button" className="btn btn-secondary btn-sm" data-testid="sign-out-everywhere" data-loading={busy} disabled={busy} onClick={async () => {
+    setBusy(true)
+    const r = await postJSON('/auth/sign-out', { everywhere: true })
+    setBusy(false)
+    if (!r.ok) { toast(r.data.error ?? 'Other sessions could not be ended. Try again.', 'err'); return }
+    toast('Signed out on every device'); router.push('/'); router.refresh()
+  }}>Sign out everywhere</button>
+}
+
 export function SignOut() {
   const router = useRouter()
   return <button type="button" className="btn btn-ghost btn-sm" data-testid="sign-out" onClick={async () => { await postJSON('/auth/sign-out', {}); router.push('/'); router.refresh() }}>Sign out</button>

@@ -206,16 +206,21 @@ jobs:
           npx tsx src/seed/seed.ts > /dev/null; E2E_BROWSER=chromium node scripts/e2e-m10.mjs; RC3=$?
           # M11 suite (Chromium) on a fresh seed: conversational discovery, outcome verification, evidence chain, assigned actions.
           npx tsx src/seed/seed.ts > /dev/null; E2E_BROWSER=chromium node scripts/e2e-m11.mjs; RC4=$?
+          # M12 suite (Chromium) on a fresh seed: server-side session revocation (copied cookie refused after sign-out, sign
+          # out everywhere), the journey template on the stage tracker, the chat log's single live region, F13 over HTTP.
+          npx tsx src/seed/seed.ts > /dev/null; E2E_BROWSER=chromium node scripts/e2e-m12.mjs; RC6=$?
           # Security pass: authorisation matrix (CSRF/transport on every mutating endpoint, cross-org IDOR on every id
           # endpoint × every persona, role gates, pages × personas, Payload registration) on a fresh seed.
           npx tsx src/seed/seed.ts > /dev/null; node scripts/security/authz-matrix.mjs; RC5=$?
-          # Error states: stop the real database container and check the error boundary, then bring it back.
+          # Error states: sign in while the database is up (M12: sign-in opens a server-side session), stop the real
+          # database container and check the error boundary and that a sign-in now fails closed, then bring it back.
+          node scripts/e2e-faults.mjs --prepare; RCP=$?
           PG=$(docker ps -q --filter "ancestor=postgres:17"); docker stop "$PG" > /dev/null
-          node scripts/e2e-faults.mjs; RC2=$?
+          if [ $RCP -eq 0 ]; then node scripts/e2e-faults.mjs; RC2=$?; else RC2=1; fi
           docker start "$PG" > /dev/null; kill $P; pkill -f 'next start' || true; pkill -f 'next-server' || true
-          [ $RC -ne 0 ] || [ $RC2 -ne 0 ] || [ $RC3 -ne 0 ] || [ $RC4 -ne 0 ] || [ $RC5 -ne 0 ] && tail -n 80 /tmp/next-e2e.log
-          echo "e2e exit $RC, e2e-m10 (chromium) exit $RC3, e2e-m11 (chromium) exit $RC4, authz-matrix exit $RC5, e2e-faults exit $RC2"
-          [ $RC -eq 0 ] && [ $RC2 -eq 0 ] && [ $RC3 -eq 0 ] && [ $RC4 -eq 0 ] && [ $RC5 -eq 0 ]
+          [ $RC -ne 0 ] || [ $RC2 -ne 0 ] || [ $RC3 -ne 0 ] || [ $RC4 -ne 0 ] || [ $RC5 -ne 0 ] || [ $RC6 -ne 0 ] && tail -n 80 /tmp/next-e2e.log
+          echo "e2e exit $RC, e2e-m10 (chromium) exit $RC3, e2e-m11 (chromium) exit $RC4, e2e-m12 (chromium) exit $RC6, authz-matrix exit $RC5, e2e-faults exit $RC2"
+          [ $RC -eq 0 ] && [ $RC2 -eq 0 ] && [ $RC3 -eq 0 ] && [ $RC4 -eq 0 ] && [ $RC5 -eq 0 ] && [ $RC6 -eq 0 ]
       - name: Upload evidence (screenshots, e2e results; fictional data only)
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (Node 24; v4 ran on the deprecated Node 20)
@@ -228,6 +233,7 @@ jobs:
             test-results/e2e-faults.json
             test-results/e2e-m10-*.json
             test-results/e2e-m11-*.json
+            test-results/e2e-m12-*.json
             test-results/interactions.json
             test-results/authz-matrix.json
 

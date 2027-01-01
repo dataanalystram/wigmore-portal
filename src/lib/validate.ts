@@ -47,10 +47,12 @@ export const v = {
     const o = x as Record<string, unknown>
     const keys = Object.keys(o)
     if (keys.length > 50) fail(p, 'too many fields')
-    for (const k of keys) if (!(k in shape)) fail(p ? `${p}.${k}` : k, 'unexpected field')
+    // Security F15: own properties only. `k in shape` also matched inherited names (constructor, toString, __proto__ …), so
+    // such a key passed the unexpected-field check and was then silently dropped instead of refused.
+    for (const k of keys) if (!Object.hasOwn(shape, k)) fail(p ? `${p}.${k}` : k, 'unexpected field')
     const out: Record<string, unknown> = {}
     for (const [k, s] of Object.entries(shape)) {
-      if (!(k in o) && !s.optional) fail(p ? `${p}.${k}` : k, 'required')
+      if (!Object.hasOwn(o, k) && !s.optional) fail(p ? `${p}.${k}` : k, 'required')
       const val = s.parse(o[k], p ? `${p}.${k}` : k)
       if (val !== undefined) out[k] = val
     }

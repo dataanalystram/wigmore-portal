@@ -78,7 +78,8 @@ export async function finishLogin(params: URLSearchParams, flowCookie: string | 
   const id = await identityFromTokens(t, flow.nonce)
   if (!id.roles.length) throw new Error('no portal role')
   const now = Math.floor(Date.now() / 1000)
-  const s: SessionClaims = { sub: `kc:${id.sub}`, src: 'keycloak', roles: id.roles, rt: t.refresh_token, idt: t.id_token, next: now + REFRESH_EVERY_S, started: now }
+  // sid is filled in by the callback once the server-side session is opened (portal.open_session).
+  const s: Omit<SessionClaims, 'sid'> = { sub: `kc:${id.sub}`, src: 'keycloak', roles: id.roles, rt: t.refresh_token, idt: t.id_token, next: now + REFRESH_EVERY_S, started: now }
   return s
 }
 

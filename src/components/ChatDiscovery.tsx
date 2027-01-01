@@ -100,6 +100,8 @@ export function ChatDiscovery({ journeyId, qs, initial, startAt, locked }: { jou
           <div className="stepper-meta"><span data-testid="chat-progress-label">{q ? `Question ${idx + 1} of ${vis.length}` : 'Review'}</span><span>{pr.answered}/{pr.total} answered</span></div>
           <div className="stepper-bar" role="progressbar" aria-valuemin={0} aria-valuemax={pr.total} aria-valuenow={pr.answered} aria-label="Questions answered"><span style={{ transform: `scaleX(${pr.total ? pr.answered / pr.total : 0})` }} /></div>
         </div>
+        {/* M12: the log is the one live region. An error note is announced by it like every other note; a role="alert"
+            inside it made screen readers announce the error twice (assertive alert plus polite log). */}
         <div role="log" aria-live="polite" aria-label="Conversation"><ol className="chat-log" data-testid="chat-log">
           {history.map((h) => (
             <li key={h.qid} className="chat-pair" data-testid={`chat-answered-${h.qid}`}>
@@ -109,7 +111,7 @@ export function ChatDiscovery({ journeyId, qs, initial, startAt, locked }: { jou
           {q && <li className="chat-pair" data-testid="chat-current" data-qid={q.qid}>
             <p className="bubble portal" data-testid="chat-question"><strong>{q.prompt}</strong><span className="reason"><b>Why we ask:</b> {q.reason}</span>{answers[q.qid] && <span className="xs dim">Saved answer: {transcript(qs, answers).find((x) => x.qid === q.qid)?.answer}</span>}</p>
           </li>}
-          {notes.map((n) => <li key={n.id}><p className={`bubble ${n.who}`} data-tone={n.tone} data-who={n.who} data-testid={`chat-note-${n.id}`} role={n.tone === 'error' ? 'alert' : undefined}>{n.text}</p></li>)}
+          {notes.map((n) => <li key={n.id}><p className={`bubble ${n.who}`} data-tone={n.tone} data-who={n.who} data-testid={`chat-note-${n.id}`}>{n.text}</p></li>)}
           {pending && <li><div className="bubble portal" data-testid="chat-clarify" data-kind={pending.kind}>
             {pending.kind === 'confirm' && <><p>{pending.message}</p><div className="row" style={{ marginTop: 8 }}><button type="button" className="btn btn-primary btn-sm" onClick={() => { say('you', 'Yes'); void save(pending.input, pending.echo) }} data-testid="chat-confirm-yes" data-loading={busy}>Yes, {pending.echo}</button><button type="button" className="btn btn-secondary btn-sm" onClick={() => { say('you', 'No'); setPending({ kind: 'choose', multi: false, options: q?.options ?? [], preselected: [], message: 'Then which one fits?' }) }} data-testid="chat-confirm-no">No, show the options</button></div></>}
             {pending.kind === 'choose' && !pending.multi && <><p>{pending.message}</p><div className="row" style={{ marginTop: 8, gap: 6 }}>{pending.options.map((o) => <button key={o.value} type="button" className="chip-btn" onClick={() => { say('you', o.label); void save({ state: 'answered', value: o.value }, o.label) }} data-testid={`chat-pick-${o.value}`}>{o.label}</button>)}</div></>}

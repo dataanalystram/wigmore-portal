@@ -25,8 +25,11 @@ export const frequencySchema = v.object({ cap: v.number({ min: 1, max: 1000, int
 export const eligibilitySchema = v.object({ roles: v.optional(roleList), stages: v.optional(roleList), orgKinds: v.optional(roleList), consent: v.optional(v.nullable(v.enum(['performance'] as const))) })
 const stepsSchema = v.array(v.object({ key: v.string({ min: 1, max: 40 }), label: v.string({ min: 1, max: 120 }), done: conditionSchema }), { max: 12 })
 const ctaHrefPattern = /^(\/(?!\/)[\w\-/#?=&.]*|\{\{(resumeHref|journeyHref|delayedHref|approvedHref)\}\}[\w\-/#?=&.]*)$/
+const portalPathPattern = /^\/(?!\/)[\w\-/#?=&.]*$/
 export const validators = { condition: jsonValidator(conditionSchema), action: jsonValidator(actionSchema, false), fallback: jsonValidator(actionSchema),
   frequency: jsonValidator(frequencySchema), eligibility: jsonValidator(eligibilitySchema), steps: jsonValidator(stepsSchema),
+  /** Security H1: a portal path only (no scheme, no //host, no backslash), for links that never take a placeholder. */
+  path: (val: unknown) => (val === null || val === undefined || val === '' ? true : typeof val === 'string' && val.length <= 200 && portalPathPattern.test(val) ? true : 'Use a portal path that starts with a single / (for example /explore/improve-education)'),
   ctaHref: (val: unknown) => (val === null || val === undefined || val === '' ? true : typeof val === 'string' && val.length <= 200 && ctaHrefPattern.test(val) ? true : 'Use a portal path (/…) or a {{journeyHref}}-style placeholder') }
 
 const key: Field = { name: 'key', type: 'text', required: true, unique: true, index: true, admin: { description: 'Stable identifier used by journeys and logs. Do not rename once published.' } }
@@ -130,7 +133,7 @@ export const ContentVariants = configCollection({
   slug: 'content-variants', access: { create: isEditorOrAdmin, update: isEditorOrAdmin },
   admin: { useAsTitle: 'title' },
   fields: [key, { name: 'title', type: 'text', required: true }, { name: 'body', type: 'textarea', required: true }, { name: 'audience', type: 'text' },
-    { name: 'kind', type: 'select', options: ['guide', 'catalogue', 'resource', 'case-study', 'prompt'], defaultValue: 'guide' }, { name: 'href', type: 'text' }],
+    { name: 'kind', type: 'select', options: ['guide', 'catalogue', 'resource', 'case-study', 'prompt'], defaultValue: 'guide' }, { name: 'href', type: 'text', validate: validators.path }],
 })
 
 export const EngagementTemplates = configCollection({

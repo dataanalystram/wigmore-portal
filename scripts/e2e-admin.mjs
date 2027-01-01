@@ -6,7 +6,8 @@
  * Scenario (fictional data only): an experience administrator signs in to Payload with the seeded admin
  * (SEED_ADMIN_EMAIL / SEED_ADMIN_PASSWORD, per-run in CI), creates and edits a new objective as a draft, configures its
  * question set with a conditional branch, its journey template (pathway roadmap), an in-app engagement template and a
- * personalisation rule (an invalid one is refused first), simulates the draft rule in the portal's rule console,
+ * personalisation rule (an invalid one is refused first), its journey template (M12: stage names; an incomplete one is
+ * refused first), simulates the draft rule in the portal's rule console,
  * publishes, and a customer persona then sees the new experience in the portal with no code change. The rule is then
  * edited (draft not live), published as a second version, and rolled back with Payload's native version restore.
  * A non-admin persona is refused by the admin and by the REST API.
@@ -52,8 +53,12 @@ const shot = (page, name) => page.screenshot({ path: `${SHOTS}/${name}.png`, ful
 const RUN = Date.now().toString(36)
 const K = {
   objective: `partner-enablement-${RUN}`, qs: `partner-enablement-${RUN}`, pathway: `partner-enablement-path-${RUN}`,
-  template: `banner-partner-enablement-${RUN}`, rule: `banner-partner-enablement-${RUN}`,
+  template: `banner-partner-enablement-${RUN}`, rule: `banner-partner-enablement-${RUN}`, journeyTemplate: `reseller-journey-${RUN}`,
 }
+// M12: the journey template the new objective names (collection journey-templates): customer-facing stage names.
+const JT = [['discover', 'Partner discovery', 'Tell us how you sell through partners today.', 'customer'], ['recommend', 'Enablement plan', 'We propose the enablement path for your tiers.', 'joint'],
+  ['validate', 'Programme proposal', 'Scope and fictional demonstration pricing are drafted.', 'wigmore'], ['approve', 'Sign-off', 'An authorised approver signs the programme off.', 'wigmore'],
+  ['deliver', 'Partner rollout', 'Partners are enabled tier by tier.', 'joint'], ['measure', 'Partner results', 'Partner-sourced results are measured and verified.', 'joint']]
 const TITLE_V1 = 'Enable a reseller channel', TITLE = 'Enable your reseller partners'
 const BANNER = 'Partner enablement: list your reseller tiers'
 const S = {} // ids the UI created
@@ -146,7 +151,7 @@ await t('Objective: created as a draft and edited in the admin form; the edit is
   await p.fill('#field-title', TITLE_V1)
   await p.fill('#field-summary', 'Give reseller partners a structured path to sell and deliver alongside you (fictional demo objective).')
   await p.fill('#field-questionSetKey', K.qs)
-  await p.fill('#field-journeyTemplateKey', 'standard')
+  await p.fill('#field-journeyTemplateKey', K.journeyTemplate) // M12: its own journey template (published below)
   await p.fill('#field-sort', '99')
   S.objective = await saveDraft(p, 'objectives')
   // Edit: a new title, saved as a draft again.
@@ -207,6 +212,33 @@ await t('Journey template: the pathway (roadmap stages) for the objective config
   S.pathway = await publish(p, 'pathways')
   const d = await doc('pathways', S.pathway)
   expect(d._status === 'published' && d.objectiveKeys?.includes(K.objective) && d.roadmap?.length === 2, `pathway saved: ${JSON.stringify({ s: d._status, k: d.objectiveKeys, r: d.roadmap?.length })}`)
+})
+
+await t('Journey template (M12): the stage array is configured in the admin; an incomplete template is refused on Save draft; published', async () => {
+  const p = admin.page
+  await create(p, 'journey-templates')
+  await p.fill('#field-key', K.journeyTemplate); await p.fill('#field-title', 'Reseller journey (demonstration)')
+  const row = async (i) => {
+    const [stage, label, summary, owner] = JT[i]
+    await p.click('.array-field__add-row')
+    await choose(p, `stages__${i}__stage`, stage)
+    await p.fill(`#field-stages__${i}__label`, label); await p.fill(`#field-stages__${i}__summary`, summary)
+    await choose(p, `stages__${i}__owner`, owner)
+  }
+  await row(0); await row(1)
+  // Two stages only: the validator (src/engine/journeyTemplate.ts validateStages) refuses it, drafts included.
+  await p.click('#action-save-draft')
+  await toast(p, /invalid|error/i)
+  await p.waitForTimeout(300)
+  expect(new URL(p.url()).pathname.endsWith('/create'), `nothing saved: ${p.url()}`)
+  const err = (await p.locator('.field-error, .payload-toast-container').allTextContents()).join(' | ')
+  expect(/stages/i.test(err), `the error names the stages field: "${err.slice(0, 200)}"`)
+  await shot(p, 'admin-journey-template-incomplete')
+  for (let i = 2; i < JT.length; i++) await row(i)
+  S.journeyTemplate = await publish(p, 'journey-templates')
+  const d = await doc('journey-templates', S.journeyTemplate)
+  expect(d._status === 'published' && d.key === K.journeyTemplate && JSON.stringify(d.stages?.map((x) => x.label)) === JSON.stringify(JT.map((x) => x[1])), `template saved: ${d._status} ${JSON.stringify(d.stages?.map((x) => x.label))}`)
+  await shot(p, 'admin-journey-template')
 })
 
 await t('Engagement template: an in-app banner created and published', async () => {
@@ -343,6 +375,33 @@ await t('End to end, no code change: the customer starts the new objective, the 
   const b = await overviewBanner(s.page)
   expect(b?.rule === K.rule && b?.template === K.template && b.version === '1' && b.text.includes(BANNER), `overview banner: ${JSON.stringify(b)}`)
   await shot(s.page, 'customer-new-experience')
+  await s.ctx.close()
+})
+
+const trackerOf = async (page, journeyId) => {
+  await page.goto(`/workspace/journeys/${journeyId}`); await page.waitForSelector('[data-testid="journey-stages"]')
+  const ol = page.locator('[data-testid="journey-stages"]')
+  return { template: await ol.getAttribute('data-template'), labels: await ol.locator('li').evaluateAll((ls) => ls.map((l) => l.childNodes[0].textContent)),
+    current: await page.locator('[data-testid="journey-stage"]').getAttribute('data-stage-key'), summary: (await page.locator('[data-testid="journey-stage-summary"]').textContent().catch(() => null)) ?? '' }
+}
+await t('Journey template, no code change (M12): the customer’s new journey shows the published stage names and explanation; other journeys keep the standard template; a draft edit is not live', async () => {
+  expect(S.journey, 'the customer journey from the previous test')
+  const s = await as('sam')
+  const tr = await trackerOf(s.page, S.journey)
+  expect(tr.template === K.journeyTemplate, `template ${tr.template}`)
+  expect(JSON.stringify(tr.labels) === JSON.stringify(JT.map((x) => x[1])), `labels ${tr.labels.join(' | ')}`)
+  expect(tr.current === 'discover' && tr.summary.includes(JT[0][2]), `current ${tr.current}: "${tr.summary}"`)
+  await shot(s.page, 'customer-journey-template')
+  const std = (await db.query(`SELECT j.id FROM portal.journeys j JOIN portal.organizations o ON o.id = j.org_id WHERE o.name = 'Contoso Analytics' AND j.objective_key = 'improve-education' ORDER BY j.started_at LIMIT 1`)).rows[0].id
+  const st = await trackerOf(s.page, std)
+  expect(st.template === 'standard' && st.labels[0] === 'Discovery', `standard journey: ${st.template} ${st.labels[0]}`)
+  // A draft edit of the template is not what customers see.
+  const p = admin.page
+  await p.goto(`/admin/collections/journey-templates/${S.journeyTemplate}`); await p.waitForSelector('#field-stages__0__label', { timeout: 30000 })
+  await p.fill('#field-stages__0__label', 'Partner discovery (draft)')
+  await saveDraft(p, 'journey-templates')
+  const after = await trackerOf(s.page, S.journey)
+  expect(after.labels[0] === JT[0][1], `a draft label is not live: ${after.labels[0]}`)
   await s.ctx.close()
 })
 

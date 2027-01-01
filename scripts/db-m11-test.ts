@@ -8,7 +8,7 @@ import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
 import pg from 'pg'
 import { appPool } from '../src/db/pool'
-import { resolvePrincipal, withActor } from '../src/db/withActor'
+import { openSession, resolvePrincipal, withActor } from '../src/db/withActor'
 import * as svc from '../src/portal/services'
 import { HttpError } from '../src/portal/services'
 import { ctxOf, type Actor } from '../src/portal/types'
@@ -17,7 +17,7 @@ const owner = new pg.Pool({ connectionString: process.env.DATABASE_URI })
 const actors: Record<string, Actor> = {}
 const ids: Record<string, string> = {}
 async function actor(key: string): Promise<Actor> {
-  const p = await resolvePrincipal(`dev:${key}`)
+  const p = await resolvePrincipal(`dev:${key}`, await openSession(`dev:${key}`, 3600)) // M12: through a live session
   assert.ok(p, `persona ${key} seeded`)
   return { principalId: p.principal_id, subject: `dev:${key}`, name: p.display_name, kind: p.kind, roles: p.roles as never, orgIds: p.org_ids, journeyIds: p.journey_ids, preferences: p.preferences }
 }
@@ -62,7 +62,7 @@ test('outcome verification: who may not verify: the customer (not a reviewer), a
 })
 
 test('outcome verification: the assigned approver verifies; outcome.verified is emitted in journey events with the achievement; audited', async () => {
-  const r = await svc.outcomeAction(actors.avery, ids.grr, { action: 'verify' })
+  const r = await svc.outcomeAction(actors.avery, ids.grr, { action: 'verify', version: 2 }) // M12 F13: the version reviewed
   assert.deepEqual(r, { status: 'verified', version: 2 })
   const o = await outcome(ids.grr)
   assert.equal(o.status, 'verified'); assert.equal(o.verified_version, 2)
@@ -83,14 +83,14 @@ test('outcome verification: self-verification is denied by the service AND by th
   assert.equal(await status(svc.outcomeAction(actors.cora, oc, { action: 'verify' })), 403, 'Cora recorded it: no self-verification')
   const code = await sqlAs(actors.cora, `INSERT INTO portal.outcome_verifications (outcome_id, org_id, journey_id, version, decision, reviewer) SELECT id, org_id, journey_id, 1, 'verified', $2 FROM portal.outcomes WHERE id = $1`, [oc, actors.cora.principalId])
   assert.equal(code, 'P0001', 'the trigger refuses a self-verification written directly')
-  await svc.outcomeAction(actors.avery, oc, { action: 'return', reason: 'Please include the support team hours as agreed.' })
+  await svc.outcomeAction(actors.avery, oc, { action: 'return', reason: 'Please include the support team hours as agreed.', version: 1 })
   assert.equal((await outcome(oc)).status, 'returned')
   await svc.recordOutcome(actors.sam, oc, { actual: 4, evidence: 'Time tracking export incl. support (test data)' })
   await svc.outcomeAction(actors.sam, oc, { action: 'submit_evidence', reference: 'Combined export (test data)' })
   await svc.outcomeAction(actors.sam, oc, { action: 'request_verification' })
   assert.equal(await status(svc.outcomeAction(actors.sam, oc, { action: 'verify' })), 403, 'a customer is not a reviewer')
   assert.equal(await status(svc.outcomeAction(actors.cora, oc, { action: 'verify' })), 403, 'an author of any version stays excluded')
-  await svc.outcomeAction(actors.avery, oc, { action: 'verify' })
+  await svc.outcomeAction(actors.avery, oc, { action: 'verify', version: 2 })
   const d = (await svc.loadJourney(actors.sam, ids.contoso))!.outcomes.find((o) => o.id === oc)!
   assert.equal(d.status, 'verified'); assert.equal(d.verified_version, 2)
   assert.deepEqual(d.history.map((h) => [h.version, h.actual, h.reviews.map((r) => r.decision).join()]), [[2, 4, 'verified'], [1, 3, 'returned']])

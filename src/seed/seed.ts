@@ -6,7 +6,7 @@
 import pg from 'pg'
 import { getPayload } from 'payload'
 import config from '../payload.config'
-import { CONTENT, DRAFT_RULES, ENGAGEMENT_TEMPLATES, M10_RULES, OBJECTIVES, PACKAGES, PATHWAYS, QUESTION_SETS, RULES } from './config-data'
+import { CONTENT, DRAFT_RULES, ENGAGEMENT_TEMPLATES, JOURNEY_TEMPLATES, M10_RULES, OBJECTIVES, PACKAGES, PATHWAYS, QUESTION_SETS, RULES } from './config-data'
 import { buildRoadmap, type Pathway } from '../engine/recommend'
 import { fingerprint, priceDraft, type Package } from '../engine/commercial'
 
@@ -20,6 +20,7 @@ async function upsert(collection: string, where: Where, data: Record<string, unk
   return payload.create({ collection: collection as never, data: { ...data, _status: status } as never, overrideAccess: true, draft: status === 'draft' })
 }
 for (const d of QUESTION_SETS) await upsert('question-sets', { and: [{ key: { equals: d.key } }, { version: { equals: d.version } }] }, d)
+for (const d of JOURNEY_TEMPLATES) await upsert('journey-templates', { key: { equals: d.key } }, d)
 for (const d of OBJECTIVES) await upsert('objectives', { key: { equals: d.key } }, d)
 for (const d of PATHWAYS) await upsert('pathways', { key: { equals: d.key } }, d)
 for (const d of PACKAGES) await upsert('packages', { key: { equals: d.key } }, d)

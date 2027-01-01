@@ -8,7 +8,7 @@ import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
 import pg from 'pg'
 import { appPool } from '../src/db/pool'
-import { resolvePrincipal } from '../src/db/withActor'
+import { openSession, resolvePrincipal } from '../src/db/withActor'
 import * as svc from '../src/portal/services'
 import * as eng from '../src/portal/engagement'
 import { HttpError } from '../src/portal/services'
@@ -19,7 +19,7 @@ const owner = new pg.Pool({ connectionString: process.env.DATABASE_URI })
 const actors: Record<string, Actor> = {}
 const ids: Record<string, string> = {}
 async function actor(key: string): Promise<Actor> {
-  const p = await resolvePrincipal(`dev:${key}`)
+  const p = await resolvePrincipal(`dev:${key}`, await openSession(`dev:${key}`, 3600)) // M12: through a live session
   assert.ok(p, `persona ${key} seeded`)
   return { principalId: p.principal_id, subject: `dev:${key}`, name: p.display_name, kind: p.kind, roles: p.roles as never, orgIds: p.org_ids, journeyIds: p.journey_ids, preferences: p.preferences }
 }
