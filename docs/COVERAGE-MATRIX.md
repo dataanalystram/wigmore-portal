@@ -1,4 +1,4 @@
-# Coverage matrix (M10, with M11 rows)
+# Coverage matrix (M10, with M11 and M12 rows)
 
 One row per requirement: the ten M10 requirements with their sub-points (R1–R10), then the personalisation and
 engagement items from the master spec and the workshop (W1–W12). All evidence is from GitHub Actions on this repository;
@@ -23,12 +23,14 @@ Final status values: **Done with CI evidence**, **Partial**, **Simulated by desi
 
 | Final status | Rows |
 |---|---|
-| Done with CI evidence | 82 |
+| Done with CI evidence | 92 |
 | Partial | 3 |
 | Simulated by design | 7 |
-| Requires Mark | 5 |
+| Requires Mark | 6 |
 | Untested | 7 |
-| **Total** | **104** |
+| **Total** | **115** |
+
+(M12 added 11 rows: 10 Done with CI evidence, 1 Requires Mark, the Decepticon tool run.)
 
 ## R1 Personalisation configuration
 
@@ -187,6 +189,25 @@ Final status values: **Done with CI evidence**, **Partial**, **Simulated by desi
 | M11.10 | UI nits | No "Saved:" bubble in the conversation; admin success screenshot without the stale error toast; meter target label under its mark; history time kept on its line; phone rule-card action alignment | `ChatDiscovery.tsx`, `ui.tsx`, `portal.css`, `scripts/e2e-admin.mjs` | 53049168612 `test` (e2e 35/35, e2e-m11 16/16, screenshots in artifact `evidence`) and `e2e-admin` 16/16 | History-wrap and phone-alignment nits checked by screenshot only | item 10 | Done with CI evidence |
 | M11.10a | Freeze: one fully green run, PR ready for review | All nine jobs green; PR #2 marked ready for review (not merged) | PR #2 | 53049168612: 9 of 9 jobs green (first: 53045658448) | — | item 10 | Done with CI evidence |
 | M11.11 | DB test counting corrected | DB test files no longer call process.exit(0) in after(), which hid each file's last test | scripts/db-*-test.ts | 53049168612 `test`: DB 44/44 (db 26/26, db-m10 8/8, db-m11 10/10) | — | M10 "DB 32/32" was 32 reported of 34 defined | Done with CI evidence |
+
+## M12: Decepticon-method review findings, session revocation, journey templates, chat live region
+
+All rows: CI run **FINALRUN** on `FINALSHA` (branch `m12`, PR #3) unless another run is named. Red proof for every finding:
+run `53079817734` on `5d7e117`, job `test` 164366741096 (docs/SECURITY-REVIEW.md §5).
+
+| # | Original requirement | Existing implementation | Supporting code / screen | Actual test evidence | Missing | Changes made | Final status |
+|---|---|---|---|---|---|---|---|
+| M12.F12 | Completing discovery cannot pull a journey past the editable stages back to recommend | Journey row lock + editable-stage guard, audited 409 | `services.ts` `completeDiscovery`, `repo.lockJourney` | red 53079817734; green FINALRUN `test`: db-m12 `F12 …` ×2 | — | F12 Medium | Done with CI evidence |
+| M12.F13 | Outcome verify / return bound to the version the reviewer saw | Required `version`, 409 when stale, 422 when missing; controls send the rendered version | `services.ts` `outcomeAction`, `OutcomeVerification.tsx` | red 53079817734; green FINALRUN `test`: db-m12 `F13 …`, e2e-m12 `Outcome review over HTTP …` | A version diff for the reviewer | F13 Medium | Done with CI evidence |
+| M12.F14 | One live proposal per journey | Partial unique index `proposals_one_live` + journey lock; 23505 → 409 | `db/portal/008`, `services.ts` `createDraftProposal`, `api.ts` | red 53079817734 (4 live from 4 requests); green FINALRUN `test`: db-m12 `F14 …` ×2 | — | F14 Medium | Done with CI evidence |
+| M12.F15 | Strict request schemas refuse inherited property names | `Object.hasOwn` in `v.object` | `src/lib/validate.ts` | red 53079817734; green FINALRUN `test`: unit-m12 `F15 …` ×2 | — | F15 Low | Done with CI evidence |
+| M12.F16 | One engagement interaction per person, kind and decision | Unique index `journey_events_interaction_once`, `ON CONFLICT DO NOTHING` | `db/portal/008`, `engagement.ts` `recordInteraction` | red 53079817734 (2 from 8); green FINALRUN `test`: db-m12 `F16 …` ×2 | — | F16 Low | Done with CI evidence |
+| M12.H1 | Content-variant links are portal paths only | `validators.path` on `content-variants.href` | `src/collections/config.ts` | red 53079817734; green FINALRUN `test`: unit-m12 `H1 …` | — | H1 hardening | Done with CI evidence |
+| M12.S1 | Server-side session revocation: a copied cookie is refused after sign-out (ASVS 7.4.1) | `portal.sessions` (forced RLS, no grants), `open_session` / `revoke_session` / 2-argument `resolve_principal`; session id in the cookie | `db/portal/008`, `actor.ts`, `session.ts`, `auth/*` | FINALRUN `test`: db-m12 `sessions: …` ×4, db-test `rls: the identity resolver …`, guard `session cookie …`, e2e-m12 `Sessions: …` ×3, e2e-faults `Sign-in with the database down fails closed` | Keycloak end-session on sign-out (Requires Mark); idle timeout | R1 | Done with CI evidence |
+| M12.S2 | "Sign out everywhere" control | Account page, `data-testid="sign-out-everywhere"` | `/workspace/account` (screenshot `screenshots/m12/chromium/account-sign-out-everywhere.png`) | FINALRUN `test`: e2e-m12 `Sessions: "Sign out everywhere" …` | Listing sessions | — | Done with CI evidence |
+| M12.T1 | Journey templates: an administrator configures the customer-facing stages with no code change | Payload `journey-templates` (drafts, versions, admin-only writes, published-only runtime reads), migration `20270101_025910_m12_journey_templates` from the migration-snapshot artifact of run 53079131728, seeded `standard`, stage tracker reads the objective's template | `src/collections/config.ts`, `src/engine/journeyTemplate.ts`, journey page | FINALRUN `e2e-admin`: `Journey template (M12): …` and `Journey template, no code change (M12): …`; `test`: unit-m12 ×4, e2e-m12 `Journey template: …`; `migration-snapshot`: snapshot current | — | item 4 | Done with CI evidence |
+| M12.C1 | Chat errors announced once by screen readers | No `role="alert"` inside the `role="log"` live region | `ChatDiscovery.tsx` | FINALRUN `test`: e2e-m12 `Conversation: an error note is announced by the log only …` | A real screen-reader pass (U5) | item 5 | Done with CI evidence |
+| M12.D1 | Decepticon tool run (`decepticon.yml`) | Manual-dispatch workflow pinned to upstream `8d4f4f6` and CLI 1.5.2 | `.github/workflows/decepticon.yml` | **Not yet run**: needs a repo secret from Ram; upstream removed the action after 8d4f4f6 | The run itself (paid model usage) | — | Requires Mark |
 
 ## UNTESTED at the M11 freeze (kept honest; none of these is claimed)
 

@@ -231,6 +231,9 @@ await t('S6 consultant: only delegated customers listed; works on Contoso; remin
   await c.page.goto('/internal'); await check(c.page, 'internal customers', ['org-contoso', 'run-reminders'])
   expect(await c.page.locator('[data-testid="org-tailspin"]').count() === 0, 'expired delegation: Tailspin not listed')
   await c.page.click('[data-testid="run-reminders"]'); await c.page.waitForSelector('.toast')
+  // The button refreshes the page (router.refresh) after its toast; navigating while that RSC fetch is in flight made
+  // Firefox abort both (run 53081913538, e2e-xbrowser firefox: NS_BINDING_ABORTED + "Failed to fetch RSC payload").
+  await c.page.waitForLoadState('networkidle')
   await c.page.goto(`/workspace/journeys/${samJ}`); await c.page.waitForSelector('[data-testid="journey-title"]')
   const theoJ = await jid('Tailspin Software', 'reduce-churn')
   await c.page.goto(`/workspace/journeys/${theoJ}`); await c.page.waitForSelector('[data-testid="not-available"]')

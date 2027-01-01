@@ -1,4 +1,4 @@
-# Security review — enterprise hardening pass (branch `m11`, PR #2)
+# Security review — enterprise hardening pass (branch `m11`, PR #2) and M12 red-team review (branch `m12`, PR #3, §5)
 
 Method: differential review of the riskiest surfaces first (auth, session, tenant isolation, Payload admin, CSP, CI),
 caller counts for blast radius, test coverage of each modified function, then a repo-grounded threat model
@@ -212,7 +212,7 @@ row, and removes it afterwards.
 - **Not covered:** a real Keycloak realm (MFA, audience mapper, session policies), WAF/edge limits, TLS and HSTS on a real
   domain, KMS / secret manager for `PAYLOAD_SECRET` and DB credentials, a real reverse proxy and `PORTAL_TRUSTED_PROXY`,
   real Safari, log pipeline, backups, and a penetration test: **UNTESTED / Requires Mark**.
-- **Server-side session revocation: not implemented (Partial, ASVS 7.4.1).** Sign-out clears the cookie, but a copied
+- **Server-side session revocation: not implemented at M11 (Partial, ASVS 7.4.1); implemented in M12, see §5 R1.** Sign-out clears the cookie, but a copied
   sealed session token stays valid until its 8 h limit; for Keycloak sessions only until a 5-minute refresh is refused,
   and portal sign-out does not end the Keycloak session (no end-session or token-revocation call). A fix needs a
   portal migration (a per-principal session version), a change to the `SECURITY DEFINER` `portal.resolve_principal`, a
@@ -242,3 +242,165 @@ row, and removes it afterwards.
 | compose-smoke | 164306751700 | image build, app and db healthy, migrations 7/7 + seed in the container, route checks, torn down |
 
 The code-bearing commit before it, `d328d17`, was green in run 53059477617 with the same counts.
+
+## 5. M12: Decepticon-method red-team review (branch `m12`, PR #3)
+
+**Method.** The Decepticon playbooks (BitterSecurity/Decepticon, Apache-2.0; copies of the detector, verifier
+"seven-question gate", severity calibration, counterevidence, fix verification, and the web exploit playbooks for IDOR,
+race conditions, business logic, mass assignment, prototype pollution, open redirect, SSRF, SQLi, SSTI, XSS and
+deserialisation) were applied **by hand** to the repository at `62af50a`. The Decepticon tool itself has **not run**
+(`decepticon.yml`, §5.3). Each candidate was confirmed only by a test that failed on the unfixed code in CI, and each fix
+was checked against the same test going green ("fix verification"). Severity follows the calibration playbook: an
+authenticated actor acting inside their own organisation, integrity of the workflow, no cross-tenant read or write.
+
+**Red proof.** Run `53079817734` on `5d7e117` (the tests and the CI step only, no fix), job `test` (164366741096), step
+"M12 tests": unit-m12 7 tests, 5 pass, **2 fail** (F15, H1); db-m12 7 tests, 0 pass, **7 fail** (F12 ×2, F13, F14 ×2,
+F16 ×2). The earlier suites in that job were green (unit 82/82, contract 31/31, guard 5/5, db 27/27, db-m10 8/8,
+db-m11 10/10), so the failures are the findings, not a broken fixture. Observed values are quoted per finding.
+
+| ID | Severity | Title | Confirmed | Fixed in |
+|---|---|---|---|---|
+| F12 | Medium | `completeDiscovery` had no stage guard: a journey in approve / deliver / measure could be pulled back to recommend | Yes (red: 409 expected, 200 got, twice) | `88cabf2` |
+| F13 | Medium | Outcome verify / return was not bound to the version the reviewer saw | Yes (red: stale verify 200) | `88cabf2` |
+| F14 | Medium | Two live proposals per journey through a race in "prepare draft" | Yes (red: 4 concurrent requests → 4 live proposals) | `88cabf2`, fixtures `bfdba27` |
+| F15 | Low | Strict validator used `k in shape`: inherited names (`constructor`, `__proto__` …) passed the unknown-field check | Yes (red: `constructor` accepted) | `88cabf2` |
+| F16 | Low | Engagement interaction dedupe was check-then-insert and raced | Yes (red: 8 concurrent → 2 events) | `88cabf2` |
+| H1 | Low (hardening) | `content-variants.href` had no validator (any URL, set by an editor) | Yes (red: no validator) | `88cabf2` |
+| R1 | Medium (M11 residual) | No server-side session revocation (ASVS 7.4.1 Partial in M11) | Documented in §3 at M11 | `88cabf2` |
+
+### F12 — discovery completion without a stage guard (Medium)
+- **Exploit path.** A customer (or delegated consultant) of the organisation POSTs
+  `/portal-api/journeys/:id/complete` on a journey whose proposal is in commercial review (stage `approve`) or in
+  delivery. `completeDiscovery` never looked at the stage: it set the stage to `recommend`, wrote a new recommendation
+  and roadmap and re-routed a discovery review. With the journey back in `recommend`, `submitAnswer` accepts answer
+  changes again (`EDITABLE_STAGES`), so the scope the approver is reviewing no longer matches the discovery answers, and a
+  delivered journey shows as not started. A second path is a race: completion reads `validate` while a proposal
+  submission moves the journey to `approve`, then overwrites `approve` with `recommend` after the submission commits.
+- **Evidence.** `src/portal/services.ts:178-192` at `62af50a` (`repo.getJourney`, then `repo.setStage(…'recommend')`);
+  route `src/app/(portal)/portal-api/journeys/[id]/complete/route.ts`.
+- **Red.** db-m12 `F12 completeDiscovery: a journey past the editable stages …` expected 409, got 200; `F12 … the
+  journey row is locked …` (an owner transaction holds the row and moves it to `approve`) expected 409, got 200.
+- **Fix.** `repo.lockJourney` (`src/portal/repo.ts:62`, `SELECT … FOR UPDATE OF j` under RLS) and the editable-stage
+  guard with an audited 409 (`services.ts:188-190`).
+- **Tests.** db-m12 `F12 …` ×2 (both green after the fix).
+- **Residual.** `validate` stays an editable stage by design (answers can be corrected while a draft proposal exists), so
+  completing discovery from `validate` still returns the journey to `recommend` with its draft in place (M9 behaviour).
+
+### F13 — outcome review not bound to the reviewed version (Medium)
+- **Exploit path.** The reviewer opens result v1 (pending verification). Meanwhile the customer records v2, submits its
+  evidence and requests verification (each step allowed from any state by `outcomeTransition('record')`). The reviewer's
+  "Verify this result" for v1 then verifies **v2**, a figure they never saw; the database trigger only checks that the
+  review is for the *current* version, which v2 now is.
+- **Evidence.** `src/portal/services.ts:400-419` at `62af50a` (no version in the input; `o.current_version` used).
+- **Red.** db-m12 `F13 outcome verification: a verify (or return) for a version that is no longer current …`: expected
+  409, got 200.
+- **Fix.** `verify` and `return` require `version` (422 without it) and answer 409 when it is not the current version,
+  with an audited denial (`services.ts:416-421`); the route schema takes `version`
+  (`src/app/(portal)/portal-api/outcomes/[id]/verification/route.ts`); the review controls send the version they render
+  (`src/components/OutcomeVerification.tsx`, `data-version`). db-m11 callers now pass the version they review.
+- **Tests.** db-m12 `F13 …` (stale verify 409, stale return 409, missing version 422, no review row, then the current
+  version verifies); e2e-m12 `Outcome review over HTTP: a verify without its version is refused (422) and a stale
+  version is refused (409)`.
+- **Residual.** The reviewer still sees no diff between versions; a reload shows the newer one.
+
+### F14 — two live proposals per journey (Medium)
+- **Exploit path.** `createDraftProposal` read "is there a live proposal?" and then inserted, with nothing in between to
+  serialise two requests. Two "Prepare draft" clicks (or a script) in flight on one journey created two live proposals;
+  `proposalFor` shows only the newest, so the other one could be submitted, approved and accepted out of sight.
+- **Evidence.** `src/portal/services.ts:213-236` at `62af50a`; `db/portal/001_init.sql` has no constraint on live
+  proposals per journey.
+- **Red.** db-m12 `F14 … partial unique index, even with direct SQL`: expected `23505`, got `ok`; `F14 … two concurrent
+  "prepare draft" requests …`: 4 parallel requests left **4** live proposals (expected 1).
+- **Fix.** `proposals_one_live`, a partial unique index on `proposals(journey_id) WHERE status NOT IN ('rejected',
+  'withdrawn')` (`db/portal/008_sessions_and_integrity.sql:76`); the journey row lock in `createDraftProposal`
+  (`services.ts:225`); a unique violation maps to 409 in the service (`services.ts:246`) and, for any route, in
+  `handler()` (`src/portal/api.ts:55`). Two db-test fixtures that had put a second live proposal on a seeded journey now
+  get a journey each (`bfdba27`).
+- **Tests.** db-m12 `F14 …` ×2 (after the fix: `[200, 409, 409, 409]`, one live proposal).
+- **Residual.** The index lists the terminal statuses; a new terminal status needs the index changed with it. A database
+  that already holds two live proposals for one journey makes migration 008 fail loudly (none exists: no deployment).
+
+### F15 — strict validator accepted inherited property names (Low)
+- **Exploit path.** `v.object` refused unknown keys with `!(k in shape)`. `in` also finds inherited names, so a body such
+  as `{"action":"submit","constructor":{"isAdmin":true}}` passed the mass-assignment guard; the key was then dropped, not
+  used, which is why this is Low: it defeats the guard's promise (refuse, don't drop) and would become a mass-assignment
+  or prototype path the day a shape is looked up dynamically.
+- **Evidence.** `src/lib/validate.ts:50` (and `:53` for `required`) at `62af50a`.
+- **Red.** unit-m12 `F15 strict objects: an inherited property name … is an unexpected field`: `constructor: accepted by
+  the strict object`.
+- **Fix.** `Object.hasOwn(shape, k)` and `Object.hasOwn(o, k)` (`src/lib/validate.ts:52,55`).
+- **Tests.** unit-m12 `F15 strict objects …` (constructor, toString, hasOwnProperty, valueOf, isPrototypeOf, `__proto__`)
+  and `F15 records and parsing never touch Object.prototype`.
+- **Residual.** None known; `v.record` already used `Object.fromEntries`, which defines own properties.
+
+### F16 — engagement interaction dedupe raced (Low)
+- **Exploit path.** `recordInteraction` checked for an earlier `engagement_<kind>` event for (person, decision) and then
+  inserted. Parallel POSTs to `/portal-api/engagements` all passed the check, inflating the evidence chain's click,
+  dismissal and completion counts (`/internal/evidence`), which feed the engagement-to-outcome report.
+- **Evidence.** `src/portal/engagement.ts:63-64` at `62af50a`.
+- **Red.** db-m12 `F16 … even with direct SQL`: expected `23505`, got `ok`; `F16 … concurrent identical interactions …`:
+  8 parallel requests wrote **2** events (expected 1).
+- **Fix.** `journey_events_interaction_once`, a unique index on `(actor, event, data->>'correlationId')` for the three
+  interaction events (`db/portal/008_sessions_and_integrity.sql:79`), and `INSERT … ON CONFLICT DO NOTHING` with
+  `recorded` taken from the row count (`src/portal/engagement.ts:65`).
+- **Tests.** db-m12 `F16 …` ×2 (after the fix: 1 event, exactly one `recorded: true`).
+- **Residual.** Notice dismissals (`engagementId`, no correlation id) are outside the index; they are already single-shot
+  (`UPDATE … WHERE status = 'delivered'`).
+
+### H1 — content-variant link without a validator (Low, hardening)
+- **Exploit path.** A Payload `editor` (who may edit content variants, F10) could set `href` to an external or
+  `javascript:` URL on content the portal returns to customers. It is not rendered as a link in the portal today, so no
+  customer could click it: hardening, not an exploitable issue.
+- **Evidence.** `src/collections/config.ts:133` at `62af50a`.
+- **Red.** unit-m12 `H1 content variants: href accepts a portal path only`: `content-variants.href has a validator`
+  (got `undefined`).
+- **Fix.** `validators.path`, a portal path that starts with a single `/` (`src/collections/config.ts:28,32,136`).
+- **Tests.** unit-m12 `H1 …` (javascript:, https://, `//host`, data:, `/\host` refused; portal paths and empty accepted).
+
+### R1 — server-side session revocation (the M11 residual, ASVS 7.4.1)
+- **Before.** Sign-out only cleared the cookie; a copied sealed token stayed valid for up to 8 h (§3).
+- **Fix.** Migration 008 (`db/portal/008_sessions_and_integrity.sql:9-73`): `portal.sessions` with forced RLS, a policy
+  only the table owner passes and **no grant** to `portal_app`; `open_session(subject, ttl)`, `revoke_session(subject,
+  session, everywhere)` and a 2-argument `resolve_principal(subject, session)` that returns the principal only through a
+  live, unexpired, unrevoked session; the 1-argument resolver is dropped. The sealed cookie carries the session id
+  (`src/auth/session.ts:13,32`; a cookie without one is refused); `getActor` resolves through it (`src/auth/actor.ts:20`),
+  so `handler()` answers 401 for a revoked session. Sign-in (`auth/dev`, `auth/callback`) opens a session and fails closed
+  (503, no cookie) when the store is down; sign-out revokes it, `{"everywhere": true}` revokes every live session of the
+  person (`auth/sign-out/route.ts`); the account page has **Sign out everywhere** (`data-testid="sign-out-everywhere"`).
+- **Tests.** db-m12 `sessions: …` ×4 (no direct access for `portal_app` (42501 on select/insert/update/delete), revoke one,
+  everywhere, wrong subject revokes nothing, expired refused, lifetime bounds); db-test `rls: the identity resolver …
+  only through that principal's live session` (1-argument resolver gone: 42883); guard `session cookie: …` (no `sid`,
+  no session); e2e-m12 `Sessions: a copied session cookie … is refused (page and API 401) after sign-out`, `Sessions:
+  "Sign out everywhere" …`, `Sessions: a forged sign-out from another origin revokes nothing`; e2e-faults `Sign-in with
+  the database down fails closed`.
+- **Residual.** Portal sign-out still does not end the Keycloak SSO session (no end-session call; real realm: Requires
+  Mark). No idle timeout (absolute 8 h only), no list of sessions in the UI. `open_session` is executable by
+  `portal_app`, so a holder of the app's database credential can mint a session for any subject, the same trust as a
+  holder of `PORTAL_SESSION_KEY`. Payload admin sessions (Payload JWT) are separate and unchanged.
+
+### 5.1 Ruled out (counterevidence)
+- **SQL injection:** bind parameters only (`withActor`, repo); Semgrep `portal-sql-string-interpolation`; the only
+  interpolated constant is `J_SELECT_P`.
+- **Command / code execution, deserialisation:** no `child_process`, `eval`, `Function` or unsafe parser on request data
+  in `src/`; bodies go through `JSON.parse` + the strict validator.
+- **SSRF:** no server-side fetch of a request-supplied URL (Keycloak endpoints come from configuration only).
+- **Open redirect:** redirects go to `origin()` or a same-origin path pattern (`auth/dev`, `auth/callback`; ASVS 3.7.2).
+- **XSS / SSTI:** React text rendering, no `dangerouslySetInnerHTML` (Semgrep rule), nonce CSP; `{{…}}` templates are
+  filled with a fixed-key `replace`, not an engine.
+- **IDOR (cross-tenant):** authz matrix (653 probes at M11) plus RLS; nothing new in M12 routes (the sessions functions
+  are keyed by subject **and** session id).
+
+### 5.2 M12 other changes with a security bearing
+- Chat: the live log (`role="log"`, polite) no longer nests a `role="alert"` error note, which screen readers announced
+  twice (`src/components/ChatDiscovery.tsx`); e2e-m12 `Conversation: an error note is announced by the log only`.
+- Journey templates are read published-only by the runtime and written by `experience_admin` only (unit-m12; F10
+  pattern); an invalid or missing template falls back to the built-in one, so the customer always sees the real stage.
+
+### 5.3 Decepticon tool run
+`.github/workflows/decepticon.yml` is manual-dispatch only and **not yet run: it needs a repository secret
+(`ANTHROPIC_API_KEY`, paid model usage) that Ram adds; upstream removed the standalone scan action after commit
+`8d4f4f6`**, so the workflow pins that commit and the 1.5.2 CLI. Until it has run it is **never counted as a pass**: the
+job's first step fails with "Decepticon scan not run" when the secret is missing, and no CI gate depends on it.
+
+### 5.4 Final CI evidence (M12)
+FINAL_CI_PLACEHOLDER

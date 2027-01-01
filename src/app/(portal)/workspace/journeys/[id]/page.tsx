@@ -46,7 +46,7 @@ export default async function JourneyPage({ params, searchParams }: { params: Pr
           <ol className="stages" aria-label="Journey stages" data-stage={j.stage} data-template={d.template.key} data-testid="journey-stages">
             {d.stages.map((s) => <li key={s.stage} data-state={s.state} data-stage-key={s.stage} aria-current={s.state === 'current' ? 'step' : undefined} data-testid={s.state === 'current' ? 'journey-stage' : undefined}>{s.label}{s.state === 'current' && <span className="sr-only"> (current stage)</span>}</li>)}
           </ol>
-          {(() => { const cur = d.stages.find((s) => s.state === 'current'); return cur?.summary ? <p className="xs dim stage-summary" data-testid="journey-stage-summary">{cur.summary}{cur.owner ? <> · {cur.owner === 'joint' ? 'you and Wigmore' : cur.owner === 'customer' ? 'your team' : 'Wigmore'}</> : null}</p> : null })()}
+          {(() => { const cur = d.stages.find((s) => s.state === 'current'); return cur?.summary ? <p className="xs dim stage-summary" data-testid="journey-stage-summary">{cur.summary}{cur.owner ? <> · {cur.owner === 'joint' ? 'You and Wigmore work on this together.' : cur.owner === 'customer' ? 'Your team leads this stage.' : 'Wigmore leads this stage.'}</> : null}</p> : null })()}
         </header>
         {(d.notices.length > 0 || d.engagements.length > 0 || canAskHelp) && <div className="stack-sm journey-engage">
           {d.notices.map((n) => <Notice key={n.id} id={n.id} subject={n.subject} body={n.body} ruleId={n.rule_id} />)}

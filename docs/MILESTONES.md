@@ -513,3 +513,37 @@ Threat model [`SECURITY.md`](SECURITY.md), findings [`SECURITY-REVIEW.md`](SECUR
 - **UNTESTED / Requires Mark:** Keycloak audience mapper (needed for F5) and MFA, TLS, WAF / edge limits, KMS / secret
   manager, a real reverse proxy, real Safari, penetration test, log pipeline. **Partial:** server-side session revocation on
   sign-out (a copied session cookie stays valid until it expires; SECURITY-REVIEW §3, ASVS 7.4.1).
+
+## M12: Decepticon-method red-team review, server-side sessions, journey templates: complete in CI (run FINALRUN); Decepticon tool run Requires Mark
+Branch `m12`, draft PR #3 (depends on PR #2). Findings and evidence: [`SECURITY-REVIEW.md`](SECURITY-REVIEW.md) §5.
+
+**Red-team review (Decepticon playbooks applied by hand).** Each candidate got a test first; run `53079817734` on `5d7e117`
+(tests only) failed 9 of 14 M12 tests for the right reason (unit-m12 2, db-m12 7), with every earlier suite green. Then:
+- F12 Medium: completing discovery locked the journey row and refuses a journey past the editable stages (409).
+- F13 Medium: outcome verify / return need the version reviewed; stale → 409, missing → 422; the UI sends it.
+- F14 Medium: one live proposal per journey (`proposals_one_live` + journey lock; 4 concurrent drafts made 4 before).
+- F15 Low: `Object.hasOwn` in the strict validator. F16 Low: interaction dedupe by unique index (8 concurrent made 2).
+- H1 (hardening): `content-variants.href` accepts a portal path only.
+- Ruled out with counterevidence: SQLi, command/code execution, SSRF, open redirect, XSS/SSTI, deserialisation.
+
+**Server-side session revocation** (the M11 residual, ASVS 7.4.1 now Done): migration 008 `portal.sessions` (forced RLS,
+no grants to `portal_app`), `open_session`, `revoke_session`, 2-argument `resolve_principal`; the cookie carries the
+session id; sign-out revokes it and **Sign out everywhere** revokes every session of the person. Sign-in now needs the
+database (fails closed with 503); e2e-faults signs in before it stops the database (`--prepare`) and checks that.
+
+**Journey templates:** the generated Payload migration (artifact of run 53079131728) is committed with its snapshot;
+`standard` is seeded with the labels the portal showed before; the stage tracker shows the objective's template (labels,
+the current stage's explanation and owner); e2e-admin creates a template in the admin (an incomplete one is refused),
+publishes it, and the customer's new journey shows it with no code change; a draft edit is not live.
+
+**Chat:** the error note inside the live log lost its nested `role="alert"` (it was announced twice).
+
+**Harness fixes:** db-test fixtures get a journey per fixture proposal (the new one-live-proposal index); the legacy e2e
+S6 waits for the Check-reminders refresh before navigating (Firefox aborted both, run 53081913538).
+
+**CI:** run FINALRUN on `FINALSHA`, all nine jobs green (per-job counts in SECURITY-REVIEW §5.4).
+
+**Not done / Requires Mark:** the Decepticon tool run (`decepticon.yml`: not yet run: needs a repo secret from Ram;
+upstream removed the action after 8d4f4f6; never counted as a pass); Keycloak end-session on portal sign-out; an idle
+timeout and a session list; a real screen-reader pass. M12 e2e runs in Chromium only (Firefox and WebKit run the legacy
+and M10 core suites).

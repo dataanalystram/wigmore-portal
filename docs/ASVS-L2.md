@@ -1,4 +1,4 @@
-# OWASP ASVS 5.0 — Level 2 status (Wigmore Portal, branch `m11`)
+# OWASP ASVS 5.0 — Level 2 status (Wigmore Portal, branch `m11`, updated for `m12`)
 
 Source: OWASP ASVS 5.0 (github.com/OWASP/ASVS, `5.0/en`), requirement ids and levels as published. Only L1 and L2 requirements that are relevant to this system are listed; a requirement not listed is N/A for this prototype (e.g. V5 file handling, V17 WebRTC, memory-safety items in V1.4, LDAP/XPath/LaTeX injection).
 
@@ -105,11 +105,11 @@ Explicitly not claimed: Keycloak MFA, WAF, TLS, KMS / secret management, a real 
 |---|---|---|---|---|
 | 7.1.1 | 2 | the user's session inactivity timeout and absolute maximum session lifetime are documented, are appropriate in… | Done | Absolute lifetime 8 h (`SESSION_MAX_S`, `session.ts:11`); Keycloak re-check every 5 min (`keycloak.ts` REFRESH_EVERY_S). No separate inactivity timeout (see 7.3.1). |
 | 7.2.1 | 1 | the application performs all session token verification using a trusted, backend service. | Done | Session unsealed server-side only (`readSessionToken`); guard test `session cookie: sealed, tamper-evident, expires`. |
-| 7.2.2 | 1 | the application uses either self-contained or reference tokens that are dynamically generated for session mana… | Done | A256GCM-sealed self-contained token minted per sign-in (`session.ts:19`). |
+| 7.2.2 | 1 | the application uses either self-contained or reference tokens that are dynamically generated for session mana… | Done | A256GCM-sealed self-contained token minted per sign-in (`session.ts:19`). Since M12 the sealed token also names a server-side session (`portal.sessions`), checked on every request. |
 | 7.2.4 | 1 | the application generates a new session token on user authentication, including reauthentication, and terminat… | Done | New session token on every sign-in (`auth/callback`, `auth/dev`). |
 | 7.3.1 | 2 | there is an inactivity timeout such that reauthentication is enforced according to risk analysis and documente… | Partial | No idle timeout separate from the 8 h absolute lifetime; Keycloak sessions end within 5 min of the IdP session ending (fail closed in `refreshIfDue`). |
 | 7.3.2 | 2 | there is an absolute maximum session lifetime such that reauthentication is enforced according to risk analysi… | Done | 8 h absolute (`SESSION_MAX_S`); Payload `tokenExpiration` 8 h (`config.ts:165`). |
-| 7.4.1 | 1 | when session termination is triggered (such as logout or expiration), the application disallows any further us… | Partial | Sign-out clears the cookie; a copied sealed token stays valid until its 8 h limit, or for Keycloak until a 5-min refresh is refused (portal sign-out does not end the Keycloak session). No server-side session version or denylist (SECURITY-REVIEW §3). |
+| 7.4.1 | 1 | when session termination is triggered (such as logout or expiration), the application disallows any further us… | Done | Server-side sessions (M12, `db/portal/008`): the cookie names a `portal.sessions` row; every request resolves the principal through it (`src/auth/actor.ts:20`); sign-out revokes it, Sign out everywhere revokes all of the person's sessions. db-m12 `sessions: …` ×4, e2e-m12 `Sessions: a copied session cookie … is refused (page and API 401) after sign-out` (run FINALRUN). Portal sign-out does not end the Keycloak SSO session (Requires Mark, 7.6.1). |
 | 7.4.2 | 1 | the application terminates all active sessions when a user account is disabled or deleted (such as an employee… | Partial | Keycloak-disabled users lose the session at the next refresh (≤ 5 min). Payload: Payload JWT until expiry. |
 | 7.4.4 | 2 | all pages that require authentication have easy and visible access to logout functionality. | Done | Sign-out in the workspace shell (e2e `Account: service-email preference toggles and persists; sign-out ends the session`; test-id `sign-out` checked on the customer overview). |
 | 7.6.1 | 2 | session lifetime and termination between Relying Parties (RPs) and Identity Providers (IdPs) behave as documen… | Partial | RP session re-validated against the IdP every 5 min; RP-initiated/back-channel logout not wired: Requires Mark. |
@@ -234,4 +234,4 @@ Explicitly not claimed: Keycloak MFA, WAF, TLS, KMS / secret management, a real 
 
 ## Summary
 
-Done: 102, N/A: 14, Partial: 12, Requires Mark: 11, UNTESTED: 6 (of 145 listed requirements).
+Done: 103, N/A: 14, Partial: 11, Requires Mark: 11, UNTESTED: 6 (of 145 listed requirements). M12: 7.4.1 Partial → Done (server-side session revocation, run FINALRUN).
