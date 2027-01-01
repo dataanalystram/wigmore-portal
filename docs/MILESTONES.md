@@ -498,3 +498,18 @@ real Safari and real devices (Playwright WebKit on Linux is not Safari); a scree
 **UNTESTED at the close:** real Keycloak sign-in; a real reverse proxy/TLS in front of the app; real email delivery; real
 Safari and real devices (Playwright WebKit on Linux is not Safari); a screen reader; file uploads. **Partial:** the WebKit
 reload step above; `__Host-` cookies (no https); routing and due dates of assigned actions are demonstration values.
+
+### M11 security hardening pass (31 Dec 2026 – 1 Jan 2027)
+Threat model [`SECURITY.md`](SECURITY.md), findings [`SECURITY-REVIEW.md`](SECURITY-REVIEW.md), ASVS 5.0 L1/L2 mapping
+[`ASVS-L2.md`](ASVS-L2.md).
+- Findings fixed with tests: F10 High (Payload collection access dropped by a spread), F1 High (first-user registration),
+  F11 High (Payload admin cookie honoured from any Origin), F2–F6 Medium, F7–F9 Low, T1 authz-matrix test gap.
+- F7 (`style-src-elem` nonce) holds in all three engines: the new e2e `CSP: no securitypolicyviolation … when no screenshot is
+  taken` passes in Chromium, Firefox and WebKit. WebKit logs "Refused to apply a stylesheet" only for the `<style>` Playwright's
+  screenshotter injects; that exact line is counted separately only inside a screenshot window, anything else still fails.
+- New gates: authz matrix (983 checks incl. 653 cross-org IDOR probes), full-tree `npm audit --audit-level=high`, exact-pin
+  supply-chain check (139), CycloneDX SBOM (478 components), project Semgrep rules (151).
+- **Final CI: run 53061316207 on `03808ff`, all nine jobs green** (per-job counts in SECURITY-REVIEW §4).
+- **UNTESTED / Requires Mark:** Keycloak audience mapper (needed for F5) and MFA, TLS, WAF / edge limits, KMS / secret
+  manager, a real reverse proxy, real Safari, penetration test, log pipeline. **Partial:** server-side session revocation on
+  sign-out (a copied session cookie stays valid until it expires; SECURITY-REVIEW §3, ASVS 7.4.1).

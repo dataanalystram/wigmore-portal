@@ -6,7 +6,7 @@ caller counts for blast radius, test coverage of each modified function, then a 
 concrete exploit path, file:line evidence, the fix commit, the test that pins it and the residual risk. Passing CI is not
 treated as proof of safety: each fix was read for what it does, not only for what its test asserts.
 
-CI evidence: the final fully green run is **run RUN_FINAL** on commit `SHA_FINAL` (see §4). Earlier runs are cited where
+CI evidence: the final fully green run is **run 53061316207** on commit `03808ff` (see §4). Earlier runs are cited where
 they found something.
 
 ## 1. Findings
@@ -14,7 +14,7 @@ they found something.
 | ID | Severity | Title | Fixed in |
 |---|---|---|---|
 | F10 | High | Four Payload collections fell back to "any signed-in Payload user" for create/update/delete | `27e9238` |
-| F11 | Medium | Payload admin cookie honoured from any Origin (`csrf` empty); cookie not Strict, not Secure on https | `57ea4ac`, `d937c40` |
+| F11 | High | Payload admin cookie honoured from any Origin (`csrf` empty); cookie not Strict, not Secure on https | `57ea4ac`, `d937c40` |
 | F1 | High | Payload first-user registration let anyone become `experience_admin` on an empty users table | `036cecc` |
 | F2 | Medium | Rate-limiter eviction: flooding new keys reset every bucket, including an active limit | `036cecc` |
 | F3 | Medium | Session cookie without `__Host-` prefix (cookie tossing / fixation from a sibling host) | `036cecc` |
@@ -48,7 +48,7 @@ they found something.
 - **Residual.** The test exercises the access functions Payload calls, not an editor over HTTP (no editor login exists
   in the e2e seed). Field-level access is covered for `roles`, `ruleVersion` and `fictional` only.
 
-### F11 — Payload admin cookie and CSRF allowlist (Medium)
+### F11 — Payload admin cookie and CSRF allowlist (High)
 - **Exploit path.** Payload 3.90.2 `extractJWT` accepts its `payload-token` cookie from any `Origin` while
   `config.csrf` is empty, and its cookie defaults to non-Secure. The browser's SameSite=Lax default stops most cross-site
   POSTs, but a *same-site* page (any sibling subdomain of the portal's registrable domain, e.g. a compromised marketing
@@ -212,7 +212,13 @@ row, and removes it afterwards.
 - **Not covered:** a real Keycloak realm (MFA, audience mapper, session policies), WAF/edge limits, TLS and HSTS on a real
   domain, KMS / secret manager for `PAYLOAD_SECRET` and DB credentials, a real reverse proxy and `PORTAL_TRUSTED_PROXY`,
   real Safari, log pipeline, backups, and a penetration test: **UNTESTED / Requires Mark**.
-- Review scope was the repository at `SHA_FINAL`; third-party code (Next.js, Payload, React) was trusted at its pinned
+- **Server-side session revocation: not implemented (Partial, ASVS 7.4.1).** Sign-out clears the cookie, but a copied
+  sealed session token stays valid until its 8 h limit; for Keycloak sessions only until a 5-minute refresh is refused,
+  and portal sign-out does not end the Keycloak session (no end-session or token-revocation call). A fix needs a
+  portal migration (a per-principal session version), a change to the `SECURITY DEFINER` `portal.resolve_principal`, a
+  check in both session readers (`src/auth/actor.ts`, `src/portal/api.ts`) and an e2e cookie-replay test; that is more
+  than a small change this late in the pass, so it is left documented.
+- Review scope was the repository at `03808ff`; third-party code (Next.js, Payload, React) was trusted at its pinned
   versions, with `npm audit` as the only check. Remaining advisories: 5 moderate (GHSA-67mh-4wv8-2f99, esbuild ≤ 0.24.2
   dev server answers cross-origin requests), reached through `@payloadcms/db-postgres` → `drizzle-kit` →
   `@esbuild-kit/*` → `esbuild`, so they sit in the production dependency tree; npm reports "No fix available". The
@@ -220,4 +226,19 @@ row, and removes it afterwards.
   high 0 / critical 0 and full tree `--audit-level=high` pass.
 
 ## 4. Final CI evidence
-FINAL_EVIDENCE
+**Run 53061316207 on `03808ff` (event `pull_request`): all nine jobs succeeded.** Counts are from the job logs
+(GitHub Actions API). The docs-only commit that fills these placeholders triggers its own run, cited in the PR.
+
+| Job | Id | Result |
+|---|---|---|
+| test | 164306751388 | typecheck ok; unit 82/82 (incl. unit-security); contract 31/31; guard 5/5; migrations 2 Payload + 7 portal, `portal_app` non-privileged, RLS forced on all portal tables; DB as `portal_app` 45/45 (db 27, db-m10 8, db-m11 10); client bundle 89 files clean; headers-check 219 passed / 0 failed; production `/auth/dev` json 404 / form 404, persona markup 0; **authz matrix 983 passed / 0 failed** (session 18/18, csrf 78/78, authn 17/17, input 54/54, idor 653/653, role 26/26, payload 29/29, pages 108/108); e2e Chromium 36/36 (axe 68 pages, id/test-id 68); e2e-m10 Chromium full 14/14; e2e-m11 Chromium 16/16; e2e-faults 3/3 |
+| e2e-admin | 164306751823 | Payload admin, Chromium, 18/18 (F11 cookie flags and foreign-Origin refusal, lockout) |
+| e2e-xbrowser (firefox) | 164306751818 | legacy e2e 36/36 (axe 68) incl. the F7 CSP test; console 0 error lines; e2e-m10 core 9/9 |
+| e2e-xbrowser (webkit) | 164306751903 | legacy e2e 36/36 (axe 68) incl. the F7 CSP test, **1 PARTIAL** (Runner reload as goto, upstream WebKit crash); console: 65 Playwright screenshot-injected `<style>` refusals counted separately, 2 expected 4xx, **0 other**; e2e-m10 core 9/9 (16 screenshot-injected refusals) |
+| dependencies | 164306751827 | npm audit production: critical 0, high 0, moderate 5 (accepted); full tree `--audit-level=high` pass; supply-chain-check 139 passed / 0 failed; SBOM CycloneDX 1.5, 478 components (artifact) |
+| static-analysis | 164306751843 | Semgrep: 151 rules, 178 files, 0 findings |
+| secrets-scan | 164306751732 | gitleaks 8.30.1: no leaks found |
+| migration-snapshot | 164306751734 | Payload schema snapshot current |
+| compose-smoke | 164306751700 | image build, app and db healthy, migrations 7/7 + seed in the container, route checks, torn down |
+
+The code-bearing commit before it, `d328d17`, was green in run 53059477617 with the same counts.
