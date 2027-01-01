@@ -3,6 +3,7 @@ import { safeParse, v, type V } from '../lib/validate'
 import { adminField, hasRole, isAdmin, isEditorOrAdmin, publishedOrStaff, runtimeOrStaff } from '../access/payloadAccess'
 import { clientKey, rateLimited } from '../lib/publicRateLimit'
 import { ALLOWED_ACTIONS, CHANNELS, PLACEMENTS, TRIGGERS } from '../engine/decision'
+import { ENGINE_STAGES, LABEL_MAX, STAGE_OWNERS, SUMMARY_MAX, validateStages } from '../engine/journeyTemplate'
 
 const OPS = ['eq', 'neq', 'in', 'includes', 'answered', 'unknown', 'gt', 'gte', 'lt', 'lte', 'exists'] as const
 const conditionSchema: V<unknown> = v.lazy(() => v.union([
@@ -79,6 +80,27 @@ export const Pathways = configCollection({
     { name: 'why', type: 'textarea', required: true }, { name: 'conditions', type: 'json', validate: validators.condition }, { name: 'priority', type: 'number', defaultValue: 0 },
     { name: 'requires', type: 'text', hasMany: true }, { name: 'prerequisites', type: 'json' }, { name: 'dependencies', type: 'json' }, { name: 'risks', type: 'json' },
     { name: 'benefits', type: 'json' }, { name: 'nextSteps', type: 'json' }, { name: 'roadmap', type: 'json', required: true }, { name: 'packageKey', type: 'text' }, ontologyRef],
+})
+
+/**
+ * Journey templates (M12; master spec §14): the customer-facing stages of a journey (label, what happens, who owns it) for
+ * the objectives that name this template by key (`journeyTemplateKey`, like `questionSetKey`). Drafts and versions as
+ * every configuration collection; only an experience administrator writes (configCollection access); the portal runtime
+ * reads published templates only. The journey state machine itself is not configurable here (src/engine/journeyTemplate.ts).
+ */
+export const JourneyTemplates = configCollection({
+  slug: 'journey-templates', access: { read: runtimeOrStaff },
+  admin: { useAsTitle: 'title', defaultColumns: ['title', 'key', '_status'], description: 'Stage names and explanations customers see on a journey. Objectives reference a template by key.' },
+  fields: [key, { name: 'title', type: 'text', required: true }, { name: 'description', type: 'textarea' },
+    { name: 'stages', type: 'array', required: true, minRows: 1, maxRows: ENGINE_STAGES.length, validate: (val: unknown) => validateStages(val),
+      admin: { description: 'Every journey passes through discover, recommend, validate, approve, deliver and measure, in that order (clarify is optional).' },
+      fields: [
+        { name: 'stage', type: 'select', required: true, options: [...ENGINE_STAGES] },
+        { name: 'label', type: 'text', required: true, maxLength: LABEL_MAX },
+        { name: 'summary', type: 'textarea', maxLength: SUMMARY_MAX, admin: { description: 'What happens in this stage, in the customer’s words.' } },
+        { name: 'owner', type: 'select', options: [...STAGE_OWNERS] },
+      ] },
+    owner],
 })
 
 export const PersonalizationRules = configCollection({

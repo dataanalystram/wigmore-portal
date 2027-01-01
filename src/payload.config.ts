@@ -2,7 +2,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { postgresAdapter } from '@payloadcms/db-postgres'
 import { buildConfig, defaultLoggerOptions } from 'payload'
-import { ContentVariants, EngagementTemplates, Objectives, Packages, Pathways, PersonalizationRules, QuestionSets, Users } from './collections/config'
+import { ContentVariants, EngagementTemplates, JourneyTemplates, Objectives, Packages, Pathways, PersonalizationRules, QuestionSets, Users } from './collections/config'
 import { redactLogArgs } from './lib/logRedact'
 import { previewOnlyEmail } from './lib/emailPreview'
 
@@ -21,7 +21,7 @@ export default buildConfig({
     components: { providers: ['/components/admin/MonacoLocal#MonacoLocal'] },
     // Payload's default avatar is a gravatar.com image, which the admin CSP (img-src 'self') blocks: use the built-in one.
     avatar: 'default' },
-  collections: [Objectives, QuestionSets, Pathways, PersonalizationRules, ContentVariants, EngagementTemplates, Packages, Users],
+  collections: [Objectives, QuestionSets, JourneyTemplates, Pathways, PersonalizationRules, ContentVariants, EngagementTemplates, Packages, Users],
   secret: secret ?? 'dev-only-not-a-secret-change-me-0000000000',
   typescript: { outputFile: path.resolve(dirname, 'payload-types.ts') },
   db: postgresAdapter({ pool: { connectionString: process.env.DATABASE_URI }, push: false }),

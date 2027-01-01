@@ -108,6 +108,7 @@ test('F10 Payload collection access: an editor cannot create, update or delete r
     objectives: { create: false, update: false, delete: false, readVersions: false },
     'question-sets': { create: false, update: false, delete: false, readVersions: false },
     pathways: { create: false, update: false, delete: false, readVersions: false },
+    'journey-templates': { create: false, update: false, delete: false, readVersions: false }, // M12
     'content-variants': { create: true, update: true, delete: false, readVersions: false },
     users: { create: false, update: false, delete: false },
   }
